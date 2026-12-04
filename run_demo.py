@@ -38,6 +38,12 @@ def parse_args():
     p.add_argument("--lon0", type=float, default=-65.0)
     p.add_argument("--lon1", type=float, default=-35.0)
     p.add_argument("--time", default="2026-11-22T17:00:21Z")
+    p.add_argument("--ref-time", default="",
+                   help="time for the ABI reference (default: --time)")
+    p.add_argument("--sun-mode", choices=["actual", "local_noon"],
+                   default="actual",
+                   help="actual sun, or a virtual local-noon sun for the "
+                        "night-as-day test")
     p.add_argument("--nxy", type=int, default=1080,
                    help="fallback ABI L2 grid size (GCC uses its own 3 km grid)")
     return p.parse_args()
@@ -49,6 +55,7 @@ def write_report(cfg, l1, l2, l3):
     lines.append("# polar-plus-v2 demo report")
     lines.append("")
     lines.append(f"- scene time: `{cfg['time']}`")
+    lines.append(f"- sun mode: `{cfg.get('sun_mode', 'actual')}`")
     lines.append(f"- region: lat {cfg['lat0']}..{cfg['lat1']}, "
                  f"lon {cfg['lon0']}..{cfg['lon1']}")
     lines.append(f"- L1 source: `{l1.get('source')}`")

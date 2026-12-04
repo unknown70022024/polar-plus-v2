@@ -23,7 +23,8 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import shift as nd_shift, map_coordinates
 
-from common import ensure_dir, parse_time, save_json, solar_geometry
+from common import (ensure_dir, parse_time, save_json, solar_geometry,
+                   subsolar_point)
 
 A_SURF = 0.12          # Lambertian surface albedo (ocean + aerosol; no land mask)
 SURF_NOTE = "constant 0.12; no land/sea mask in this demo"
@@ -147,12 +148,27 @@ def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print):
 
 def run_l2(cfg, log=print):
     out = ensure_dir(cfg["out"])
-    data_dir = Path(cfg["out"]).parent / "data"
+    data_dir = Path(cfg.get("data_dir") or
+                    (Path(cfg["out"]).parent / "data"))
     l1 = np.load(data_dir / "l1_field.npz")
     time = parse_time(cfg["time"])
     lat = l1["lat"]; lon = l1["lon"]
     LON, LAT = np.meshgrid(lon, lat)
-    mu0, east, north, _ = solar_geometry(LAT, LON, time)
+    sun_mode = cfg.get("sun_mode", "actual")
+    if sun_mode == "local_noon":
+        # Night-as-day test: put every pixel at its own local noon.  The same
+        # solar constant and the same L2 operator are used; only the sun
+        # direction is replaced by a virtual day-side direction.
+        decl, _ = subsolar_point(time)
+        d = np.radians(LAT - decl)
+        mu0 = np.clip(np.cos(d), 0.12, 1.0).astype(np.float32)
+        north = (-np.sqrt(np.maximum(1.0 - mu0 ** 2, 0.0)) *
+                 np.sign(LAT - decl)).astype(np.float32)
+        east = np.zeros_like(mu0)
+        log(f"L2: virtual local-noon sun (decl={decl:.1f} deg; "
+            f"night-as-day test)")
+    else:
+        mu0, east, north, _ = solar_geometry(LAT, LON, time)
     log(f"L2: sun SZA p50={np.degrees(np.arccos(np.clip(np.nanmedian(mu0),-1,1))):.1f} deg")
 
     nadir = _rt(l1, mu0, east, north, 0.0, 0.0, log=log)
@@ -182,6 +198,9 @@ def run_l2(cfg, log=print):
         "multiple_scattering": "two-stream R_col=tau'/(1+tau'), tau'=(1-g)tau",
         "oblique_vza_deg": 45.0,
         "oblique_az_deg": 90.0,
+        "sun_mode": sun_mode,
+        "sun_note": ("local noon (virtual day-side sun)" if sun_mode == "local_noon"
+                     else "actual subsolar point"),
     }
     save_json(out / "l2_stats.json", stats)
     _plots(cfg, nadir, obl, l1)

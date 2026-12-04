@@ -74,13 +74,14 @@ def _radial_psd(field, dx_km, n=512):
 
 def run_l3(cfg, log=print):
     out = ensure_dir(cfg["out"])
-    data_dir = Path(cfg["out"]).parent / "data"
+    data_dir = Path(cfg.get("data_dir") or
+                    (Path(cfg["out"]).parent / "data"))
     l2 = np.load(data_dir / "l2_radiance.npz")
     l1 = np.load(data_dir / "l1_field.npz")
     R = l2["R_nadir"].astype(np.float32)
     R_obl = l2["R_oblique"].astype(np.float32)
     lat = l1["lat"]; lon = l1["lon"]
-    time = parse_time(cfg["time"])
+    time = parse_time(cfg.get("ref_time") or cfg["time"])
     dx_km = float(np.abs(lon[-1] - lon[0]) / max(len(lon) - 1, 1) * 111.32 *
                   np.cos(np.radians(np.mean(lat))))
 

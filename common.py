@@ -75,22 +75,29 @@ def subsolar_point(t):
     return float(np.degrees(dec)), float(lon)
 
 
-def solar_geometry(lat, lon, t):
-    """Per-pixel sun geometry.
+def solar_geometry_from_subsolar(lat, lon, decl, sub_lon):
+    """Sun geometry for an explicit subsolar point (degrees).
 
-    Returns (mu0, sun_east, sun_north, sun_up), where the unit vector points
-    from the surface toward the Sun in a local east/north/up frame.
+    Returns (mu0, east, north, up) with the unit vector toward the Sun in a
+    local east/north/up frame.  This is also the entry point for virtual-sun
+    experiments: pass a day-side or local-noon subsolar point and the same
+    forward operator renders the night side as if it were daylit.
     """
-    decl, sub_lon = subsolar_point(t)
     la = np.radians(np.asarray(lat, dtype=np.float64))
     lo = np.radians(np.asarray(lon, dtype=np.float64))
-    de = np.radians(decl)
-    H = lo - np.radians(sub_lon)
+    de = np.radians(float(decl))
+    H = lo - np.radians(float(sub_lon))
     mu0 = np.sin(la) * np.sin(de) + np.cos(la) * np.cos(de) * np.cos(H)
     mu0 = np.clip(mu0, -1.0, 1.0)
     east = -np.cos(de) * np.sin(H)
     north = np.sin(de) * np.cos(la) - np.cos(de) * np.sin(la) * np.cos(H)
     return mu0, east, north, mu0
+
+
+def solar_geometry(lat, lon, t):
+    """Per-pixel sun geometry at UTC time t."""
+    decl, sub_lon = subsolar_point(t)
+    return solar_geometry_from_subsolar(lat, lon, decl, sub_lon)
 
 
 # ---------------------------------------------------------------------------
