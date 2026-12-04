@@ -69,6 +69,10 @@ def write_report(cfg, l1, l2, l3):
         lines.append(f"- GCC data fetched: **{rs['requested_bytes']/1e6:.1f} MB** "
                      f"in {rs['block_reads']} range block reads "
                      f"(full granule is 1.42 GB)")
+    vf = (l1.get("provenance") or {}).get("valid_frac")
+    if vf:
+        lines.append("- GCC valid fraction: " + ", ".join(
+            f"{k}={v:.2f}" for k, v in vf.items()))
     lines.append("")
     lines.append("## L2 -- forward operator")
     lines.append("")

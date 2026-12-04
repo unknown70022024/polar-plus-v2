@@ -192,6 +192,7 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
             "region": [float(lat0), float(lat1), float(lon0), float(lon1)],
             "indices": [int(y0), int(y1), int(x0), int(x1)],
             "path": path,
+            "valid_frac": {},
         }
         log(f"  GCC crop rows {y0}:{y1} cols {x0}:{x1} "
             f"({y1-y0}x{x1-x0} px)")
@@ -205,6 +206,7 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
             sub = d[0, y0:y1, x0:x1]
             out[name] = decode_gcc(sub, scale, fill, lo, hi)
             frac = float(np.isfinite(out[name]).mean())
+            out["valid_frac"][name] = frac
             log(f"  GCC {name:24s} {out[name].shape} "
                 f"valid={frac*100:5.1f}% ({time.time()-t0:.1f}s)")
         if owner is not None and getattr(owner, "cache", None) is not None:

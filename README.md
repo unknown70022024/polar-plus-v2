@@ -129,6 +129,8 @@ branch for easy viewing.
 ## Known limitations
 
 - L1 is one effective cloud layer per column; no true multi-layer profile.
+- Missing GCC cloud-top/bottom heights are filled from the nearest valid
+  retrieval (not a constant), so large gaps are interpolated, not observed.
 - The 3 km GCC grid has a ~6 km Nyquist; this demo cannot show 1 km texture.
   The ABI C02 0.5 km image is a reference, not a runtime texture.
 - L2 is single scattering + two-stream diffuse; no full multiple scattering.

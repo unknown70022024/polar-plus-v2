@@ -59,17 +59,36 @@ def _profile(cth, cbh, ceh, tau):
     return ext.astype(np.float32), norm.astype(np.float32)
 
 
+def _nearest_fill(a):
+    """Fill NaNs with the nearest finite value (no constant block)."""
+    a = np.asarray(a, np.float32)
+    bad = ~np.isfinite(a)
+    if not bad.any() or bad.all():
+        return a
+    from scipy.ndimage import distance_transform_edt
+    idx = distance_transform_edt(bad, return_distances=False, return_indices=True)
+    return a[tuple(idx)].astype(np.float32)
+
+
 def _fallbacks(fields):
-    """Fill GCC's optional cloud geometry with stated defaults."""
+    """Fill GCC's optional cloud geometry from neighbouring retrievals.
+
+    A constant 4 km fill produces visible rectangular blocks wherever the
+    retrieval is missing. Nearest-neighbour fill keeps the local cloud
+    geometry instead; the column optical depth is unchanged either way.
+    """
     cth = np.asarray(fields.get("cloud_top_height", np.nan), np.float32)
     cbh = np.asarray(fields.get("cloud_bottom_height", np.nan), np.float32)
     ceh = np.asarray(fields.get("cloud_eff_height", np.nan), np.float32)
     # if the top is missing but the effective height exists, use it
     cth = np.where(np.isfinite(cth), cth, ceh)
+    cth = _nearest_fill(cth)
     cth = np.where(np.isfinite(cth), cth, 4.0)
+    cbh = _nearest_fill(cbh)
     cbh = np.where(np.isfinite(cbh), cbh, np.maximum(cth - 2.0, 0.3))
     cbh = np.minimum(cbh, cth - 0.2)
     cbh = np.maximum(cbh, 0.2)
+    ceh = _nearest_fill(ceh)
     ceh = np.where(np.isfinite(ceh), ceh, 0.5 * (cth + cbh))
     ceh = np.clip(ceh, cbh, cth)
     return cth, cbh, ceh
@@ -117,6 +136,7 @@ def build_l1(cfg, log=print):
             "note": "cloud_top/bottom/effective height + COD + reff + phase; "
                     "remote HDF5 crop (only overlapping chunks downloaded)",
             "range_stats": fields.get("range_stats"),
+            "valid_frac": fields.get("valid_frac"),
         }
     else:
         log("L1: reading GOES-19 ABI L2 (fallback)")
