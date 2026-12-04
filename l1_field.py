@@ -116,6 +116,7 @@ def build_l1(cfg, log=print):
             "time": cfg["time"],
             "note": "cloud_top/bottom/effective height + COD + reff + phase; "
                     "remote HDF5 crop (only overlapping chunks downloaded)",
+            "range_stats": fields.get("range_stats"),
         }
     else:
         log("L1: reading GOES-19 ABI L2 (fallback)")

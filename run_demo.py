@@ -64,6 +64,11 @@ def write_report(cfg, l1, l2, l3):
                  f"{l1.get('cth_p95', 0):.2f} km")
     lines.append(f"- effective radius p50: {l1.get('reff_p50', 0):.1f} um; "
                  f"ice fraction {l1.get('ice_fraction', 0):.3f}")
+    rs = (l1.get("provenance") or {}).get("range_stats")
+    if rs:
+        lines.append(f"- GCC data fetched: **{rs['requested_bytes']/1e6:.1f} MB** "
+                     f"in {rs['block_reads']} range block reads "
+                     f"(full granule is 1.42 GB)")
     lines.append("")
     lines.append("## L2 -- forward operator")
     lines.append("")

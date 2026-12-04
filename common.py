@@ -179,6 +179,7 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
         variables = list(GCC_SPEC)
     t_open = time.time()
     h, owner = open_gcc(path)
+    range_stats = None
     try:
         log(f"  GCC open ({'remote range' if owner else 'local'}): "
             f"{time.time()-t_open:.2f}s")
@@ -206,6 +207,17 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
             frac = float(np.isfinite(out[name]).mean())
             log(f"  GCC {name:24s} {out[name].shape} "
                 f"valid={frac*100:5.1f}% ({time.time()-t0:.1f}s)")
+        if owner is not None and getattr(owner, "cache", None) is not None:
+            c = owner.cache
+            range_stats = {
+                "requested_bytes": int(getattr(c, "total_requested_bytes", 0)),
+                "block_reads": int(getattr(c, "miss_count", 0)),
+                "block_size_bytes": int(getattr(c, "blocksize", 0)),
+            }
+            log(f"  GCC range fetched "
+                f"{range_stats['requested_bytes']/1e6:.1f} MB in "
+                f"{range_stats['block_reads']} block reads")
+            out["range_stats"] = range_stats
     finally:
         h.close()
         if owner is not None:
