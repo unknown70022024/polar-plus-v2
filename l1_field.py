@@ -112,7 +112,7 @@ def build_l1(cfg, log=print):
             variables=["cloud_top_height", "cloud_bottom_height",
                        "cloud_eff_height", "cloud_optical_depth",
                        "cloud_eff_particle_size", "cloud_phase"],
-            log=log)
+            stride=int(cfg.get("stride", 1)), log=log)
         lat, lon = fields["lat"], fields["lon"]
         tau = np.asarray(fields.get("cloud_optical_depth", np.nan), np.float32)
         phase = np.asarray(fields.get("cloud_phase", np.nan), np.float32)
@@ -132,6 +132,7 @@ def build_l1(cfg, log=print):
             "gcc_file": str(gcc_path),
             "gcc_region": fields["region"],
             "gcc_indices": fields["indices"],
+            "gcc_stride": fields.get("stride", 1),
             "time": cfg["time"],
             "note": "cloud_top/bottom/effective height + COD + reff + phase; "
                     "remote HDF5 crop (only overlapping chunks downloaded)",

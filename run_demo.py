@@ -44,6 +44,8 @@ def parse_args():
                    default="actual",
                    help="actual sun, or a virtual local-noon sun for the "
                         "night-as-day test")
+    p.add_argument("--stride", type=int, default=1,
+                   help="GCC pixel stride: 1=3 km, 3=9 km (hemisphere demo)")
     p.add_argument("--nxy", type=int, default=1080,
                    help="fallback ABI L2 grid size (GCC uses its own 3 km grid)")
     return p.parse_args()

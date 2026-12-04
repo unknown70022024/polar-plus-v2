@@ -44,17 +44,19 @@ jobs:
             --source gcc --gcc "$GCC_URL" \
             --abi-l2-dir data --abi-c02 "" \
             --out out_night_gcc \
-            --lat0 -20 --lat1 20 --lon0 90 --lon1 150 \
+            --lat0 -90 --lat1 90 --lon0 0 --lon1 180 --stride 3 \
             --time 2026-11-22T17:00:00Z --sun-mode local_noon
           python -u run_demo.py \
             --source gcc --gcc "$GCC_URL" \
             --abi-l2-dir data --abi-c02 "" \
             --out out_night_control \
-            --lat0 -20 --lat1 20 --lon0 90 --lon1 150 \
+            --lat0 -90 --lat1 90 --lon0 0 --lon1 180 --stride 3 \
             --time 2026-11-22T17:00:00Z --sun-mode actual
           cp out_night_gcc/l3_nadir.png out/night_gcc_dayfill.png
           cp out_night_gcc/l3_oblique.png out/night_gcc_oblique.png
           cp out_night_gcc/l2_nadir.png out/night_gcc_l2.png
+          cp out_night_gcc/l1_tau.png out/night_gcc_l1_tau.png
+          cp out_night_gcc/l1_cth.png out/night_gcc_l1_cth.png
           cp out_night_control/l3_nadir.png out/night_gcc_actual.png
           cp out_night_gcc/report.md out/night_gcc_report.md
           rm -rf out_night_gcc out_night_control

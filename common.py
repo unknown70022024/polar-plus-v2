@@ -173,7 +173,8 @@ def decode_gcc(raw, scale, fill, lo=None, hi=None):
     return v
 
 
-def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
+def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None,
+                    stride=1, log=print):
     """Read a lat/lon crop of a local or remote GCC NetCDF4/HDF5 file.
 
     For a URL only the chunks overlapping the crop are fetched (HTTP Range).
@@ -193,16 +194,18 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
         lat = h["lat"][:]
         lon = h["lon"][:]
         y0, y1, x0, x1 = gcc_region_indices(lat, lon, lat0, lat1, lon0, lon1)
+        step = max(1, int(stride))
         out = {
-            "lat": np.asarray(lat[y0:y1], dtype=np.float32),
-            "lon": np.asarray(lon[x0:x1], dtype=np.float32),
+            "lat": np.asarray(lat[y0:y1:step], dtype=np.float32),
+            "lon": np.asarray(lon[x0:x1:step], dtype=np.float32),
             "region": [float(lat0), float(lat1), float(lon0), float(lon1)],
             "indices": [int(y0), int(y1), int(x0), int(x1)],
+            "stride": step,
             "path": path,
             "valid_frac": {},
         }
-        log(f"  GCC crop rows {y0}:{y1} cols {x0}:{x1} "
-            f"({y1-y0}x{x1-x0} px)")
+        log(f"  GCC crop rows {y0}:{y1}:{step} cols {x0}:{x1}:{step} "
+            f"({len(out['lat'])}x{len(out['lon'])} px)")
         for name in variables:
             if name not in h:
                 log(f"  GCC variable missing: {name}")
@@ -210,7 +213,7 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
             d = h[name]
             scale, fill, lo, hi = GCC_SPEC[name]
             t0 = time.time()
-            sub = d[0, y0:y1, x0:x1]
+            sub = d[0, y0:y1:step, x0:x1:step]
             out[name] = decode_gcc(sub, scale, fill, lo, hi)
             frac = float(np.isfinite(out[name]).mean())
             out["valid_frac"][name] = frac

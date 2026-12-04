@@ -81,8 +81,9 @@ power spectrum.
 
 The pipeline is meant to produce a global cloud field, so the night side
 matters. The workflow also reads a **real night-hemisphere GCC crop** (lat
-`-20..20`, lon `90..150`, 17:00 UTC; the local time there is night) and builds
-L1 only from that night data. L2 is then run twice:
+`-90..90`, lon `0..180`, 17:00 UTC; the local time there is night) and builds
+L1 only from that night data. It is sampled with `--stride 3` (9 km) so the
+hemisphere fits in a GitHub runner's memory; stride 1 is the full 3 km grid. L2 is then run twice:
 
 1. **actual sun** -> the scene is dark, `R = 0` (black control);
 2. **virtual local-noon sun** (`--sun-mode local_noon`) -> every pixel gets a
