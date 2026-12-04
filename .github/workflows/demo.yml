@@ -1,0 +1,50 @@
+name: polar-plus-v2 demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: polar-plus-v2-demo
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Fetch GCC + ABI inputs
+        run: bash scripts/fetch_data.sh data
+      - name: Run L1 -> L2 -> L3
+        run: |
+          python run_demo.py \
+            --source gcc --gcc data/gcc.nc \
+            --abi-l2-dir data \
+            --abi-c02 "data/OR_ABI-L1b-RadF-M6C02_G19_s20263261700216_e20263261709524_c20263261709560.nc" \
+            --out out \
+            --lat0 -5 --lat1 25 --lon0 -65 --lon1 -35 \
+            --time 2026-11-22T17:00:21Z
+      - name: Upload outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: polar-plus-v2-out
+          path: out/
+          if-no-files-found: error
+      - name: Publish outputs to demo-output branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B demo-output
+          git add -f out
+          git commit -m "demo output [skip ci]" || echo "nothing to commit"
+          git push origin demo-output --force

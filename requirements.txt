@@ -1,0 +1,8 @@
+numpy>=1.26
+scipy>=1.11
+h5py>=3.10
+fsspec>=2024.1
+pyproj>=3.6
+ephem>=4.1
+matplotlib>=3.8
+Pillow>=10

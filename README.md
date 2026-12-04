@@ -1,0 +1,125 @@
+# polar-plus-v2
+
+A demo of a **strict L1 -> L2 -> L3** cloud rendering pipeline, inspired by the
+V4 Milky-Way architecture: build a physical 3-D field from observations (L1),
+propagate radiation through it (L2), and only then let an instrument model form
+an image (L3).
+
+This is a demo, not the production `polar_plus` pipeline. It is deliberately
+small enough to run on a GitHub Actions runner and to be inspected stage by
+stage.
+
+## The three layers
+
+| layer | file | input | output |
+|---|---|---|---|
+| **L1** | `l1_field.py` | GCC v2a cloud properties (or GOES-19 L2 fallback) | `data/l1_field.npz`: `ext[z,y,x]` [1/km], `reff`, `phase`, `tau_col`, `cth/cbh/ceh` |
+| **L2** | `l2_rt.py` | `l1_field.npz` + solar geometry | `data/l2_radiance.npz`: TOA reflectance at nadir and at 45 deg view, single/diffuse/surface components |
+| **L3** | `l3_instrument.py` | `l2_radiance.npz` (+ ABI C02 reference) | `out/*.png`, `out/l3_metrics.json` |
+
+The stages are separate files and separate `.npz` products. L1 does not know
+what a camera is; L2 does not know what an exposure is; L3 does not read the
+observations. That is the point of the split.
+
+## What the L1 field is
+
+For every column:
+
+```
+z_base = cloud_bottom_height
+z_top  = cloud_top_height
+z_eff  = cloud_eff_height
+tau    = cloud_optical_depth
+reff   = cloud_eff_particle_size
+phase  = cloud_phase   (1 water, 2 ice, 4 clear)
+```
+
+The vertical extinction profile is a **truncated Gaussian** centred on `z_eff`
+and normalised so that its column integral equals the observed `tau`. The
+column constraint is exact; the vertical arrangement is a stated model. GCC
+gives one effective layer, not a multi-layer profile; EarthCARE/DARDAR would be
+needed for true multi-layer structure.
+
+The **ABI L2 fallback** (`--source abi_l2`) uses GOES-19 `COD2KMF` + `CPSF` +
+`ACHTF` + `ACMF`. It estimates cloud top height from cloud-top temperature via
+an ISA lapse rate and sets cloud base to `CTH - 2 km`. It exists so the demo can
+run without downloading the 1.4 GB GCC file; the GitHub workflow uses GCC.
+
+## What L2 does
+
+- single scattering along the view ray with a Henyey-Greenstein phase function;
+- a 3-D sun-shadow approximation: the optical depth above a layer is shifted
+  horizontally along the solar azimuth by the layer's height above the shadow
+  receiver;
+- a two-stream diffuse term `R_col = tau'/(1+tau')`, `tau'=(1-g)tau`, for the
+  multiple scattering a single-scattering calculation misses;
+- a Lambertian surface (constant 0.06 in this demo).
+
+It is **not** a full 3-D multiple-scattering solver. Gas absorption,
+polarisation, spherical geometry and a land/sea albedo map are out of scope and
+listed in the report.
+
+## What L3 does
+
+A Gaussian PSF (0.6 px), one global white point (0.90), a Reinhard tone curve
+and sRGB encoding. The same transform is applied to the L2 render and to the
+ABI C02 reference, so the comparison is like-for-like. Metrics: Pearson r,
+RMSE, bias, scale-resolved high-pass correlation (3/6/12/24 km) and a radial
+power spectrum.
+
+## Demo scene
+
+- time: `2026-11-22T17:00:21Z`
+- region: lat `-5..25`, lon `-65..-35` (tropical Atlantic / Caribbean)
+- L1: GCC v2a `2026326.1700` (3 km, 6480x12960 global grid, cropped)
+- reference: GOES-19 ABI C02 0.5 km full disk, same time
+- fallback: GOES-19 ABI L2 `COD2KMF/ACHTF/CPSF/ACMF` (2 km)
+
+## Run locally
+
+```bash
+pip install -r requirements.txt
+# GCC path (intended):
+python run_demo.py --source gcc --gcc data/gcc.nc \
+  --abi-l2-dir data --abi-c02 data/OR_ABI-L1b-RadF-M6C02_G19_...nc \
+  --out out --lat0 -5 --lat1 25 --lon0 -65 --lon1 -35 \
+  --time 2026-11-22T17:00:21Z
+# ABI L2 fallback:
+python run_demo.py --source abi_l2 --abi-l2-dir data \
+  --abi-c02 data/OR_ABI-L1b-RadF-M6C02_G19_...nc \
+  --out out --lat0 -5 --lat1 25 --lon0 -65 --lon1 -35 \
+  --time 2026-11-22T17:00:21Z
+```
+
+## Run on GitHub Actions
+
+`.github/workflows/demo.yml` runs on pushes to `main` (and manually via
+`workflow_dispatch`). It downloads GCC + ABI inputs, runs the three stages,
+uploads `out/` as an artifact, and pushes the outputs to the `demo-output`
+branch for easy viewing.
+
+## Outputs
+
+| file | content |
+|---|---|
+| `out/l1_tau.png` | L1 column optical depth |
+| `out/l1_cth.png` | L1 cloud top height |
+| `out/l1_cross_section.png` | L1 extinction cross-section with top/bottom |
+| `out/l2_nadir.png` | L2 TOA reflectance, nadir |
+| `out/l2_oblique.png` | L2 TOA reflectance, view zenith 45 deg |
+| `out/l2_components.png` | single / diffuse / total |
+| `out/l3_nadir.png` | L3 instrument image |
+| `out/l3_oblique.png` | L3 oblique view |
+| `out/l3_compare_abi.png` | L3 vs ABI C02 vs difference |
+| `out/l3_psd.png` | radial power spectrum |
+| `out/l3_anaglyph.png` | red/cyan parallax anaglyph |
+| `out/report.md` | measured report |
+
+## Known limitations
+
+- L1 is one effective cloud layer per column; no true multi-layer profile.
+- The 3 km GCC grid has a ~6 km Nyquist; this demo cannot show 1 km texture.
+  The ABI C02 0.5 km image is a reference, not a runtime texture.
+- L2 is single scattering + two-stream diffuse; no full multiple scattering.
+- Surface albedo is a constant 0.06; land is too dark.
+- Night side is not rendered in this demo (the scene is daylit).

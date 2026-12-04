@@ -1,0 +1,216 @@
+"""L1 -- observations -> a 3-D cloud extinction field.
+
+This stage does NOT know about cameras, exposure or tone mapping. It reads
+cloud properties (GCC v2a by default, GOES-19 L2 as a fallback) and writes a
+single physical field:
+
+    ext[z, y, x]   cloud extinction [1/km]
+    reff[y, x]     effective particle radius [um]
+    phase[y, x]    thermodynamic phase (1 water, 2 ice)
+    tau_col[y, x]  column optical depth (the observed constraint)
+
+The vertical profile inside each column is an *inference*: GCC gives cloud
+top, bottom and effective height, but not the full profile. The profile is a
+truncated Gaussian centred on the retrieved effective height and normalised so
+its column integral equals the retrieved optical depth. The column constraint
+is exact by construction; the vertical arrangement is the stated model.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from common import (ensure_dir, read_gcc_region, read_abi_l2_region,
+                    save_json)
+
+DZ_KM = 0.5
+Z_TOP_KM = 20.0
+Z = np.arange(0.0, Z_TOP_KM + 1e-9, DZ_KM, dtype=np.float32)
+
+
+def _profile(cth, cbh, ceh, tau):
+    """Normalised vertical extinction profile for every column.
+
+    Returns (ext, norm) with ext shape (nz, ny, nx) and sum_z(ext*dz)=tau.
+    """
+    cth = np.asarray(cth, np.float32)
+    cbh = np.asarray(cbh, np.float32)
+    ceh = np.asarray(ceh, np.float32)
+    tau = np.asarray(tau, np.float32)
+    ny, nx = tau.shape
+    zc = Z[:, None, None]
+    lo = cbh[None, :, :]
+    hi = cth[None, :, :]
+    # a very thin or inverted layer still gets one finite layer
+    hi = np.maximum(hi, lo + 0.2)
+    sig = np.maximum((hi - lo) / 4.0, 0.3)
+    prof = np.exp(-0.5 * ((zc - ceh[None, :, :]) / sig) ** 2)
+    prof *= (zc >= lo) & (zc <= hi)
+    norm = prof.sum(axis=0) * DZ_KM
+    # columns with no support: put a single layer at the effective height
+    flat = norm <= 1e-6
+    if np.any(flat):
+        k = np.clip(np.rint(ceh / DZ_KM).astype(int), 0, len(Z) - 1)
+        prof[k[flat], np.nonzero(flat)[0], np.nonzero(flat)[1]] = 1.0
+        norm = prof.sum(axis=0) * DZ_KM
+    ext = tau[None, :, :] * prof / np.maximum(norm, 1e-6)[None, :, :]
+    return ext.astype(np.float32), norm.astype(np.float32)
+
+
+def _fallbacks(fields):
+    """Fill GCC's optional cloud geometry with stated defaults."""
+    cth = np.asarray(fields.get("cloud_top_height", np.nan), np.float32)
+    cbh = np.asarray(fields.get("cloud_bottom_height", np.nan), np.float32)
+    ceh = np.asarray(fields.get("cloud_eff_height", np.nan), np.float32)
+    # if the top is missing but the effective height exists, use it
+    cth = np.where(np.isfinite(cth), cth, ceh)
+    cth = np.where(np.isfinite(cth), cth, 4.0)
+    cbh = np.where(np.isfinite(cbh), cbh, np.maximum(cth - 2.0, 0.3))
+    cbh = np.minimum(cbh, cth - 0.2)
+    cbh = np.maximum(cbh, 0.2)
+    ceh = np.where(np.isfinite(ceh), ceh, 0.5 * (cth + cbh))
+    ceh = np.clip(ceh, cbh, cth)
+    return cth, cbh, ceh
+
+
+def build_l1(cfg, log=print):
+    ensure_dir(cfg["out"])
+    data_dir = ensure_dir(Path(cfg["out"]).parent / "data")
+    source = cfg.get("source", "gcc")
+    gcc_path = cfg.get("gcc")
+    if source == "gcc" and (not gcc_path or not Path(gcc_path).exists()):
+        log(f"GCC file not found ({gcc_path}); falling back to ABI L2")
+        source = "abi_l2"
+
+    if source == "gcc":
+        log(f"L1: reading GCC {gcc_path}")
+        fields = read_gcc_region(
+            gcc_path, cfg["lat0"], cfg["lat1"], cfg["lon0"], cfg["lon1"],
+            variables=["cloud_top_height", "cloud_bottom_height",
+                       "cloud_eff_height", "cloud_optical_depth",
+                       "cloud_eff_particle_size", "cloud_phase",
+                       "cloud_emittance", "ref_0.63um", "BT_10.8um"],
+            log=log)
+        lat, lon = fields["lat"], fields["lon"]
+        tau = np.asarray(fields.get("cloud_optical_depth", np.nan), np.float32)
+        phase = np.asarray(fields.get("cloud_phase", np.nan), np.float32)
+        reff = np.asarray(fields.get("cloud_eff_particle_size", np.nan), np.float32)
+        emis = np.asarray(fields.get("cloud_emittance", np.nan), np.float32)
+        cth, cbh, ceh = _fallbacks(fields)
+        # clear: phase 0 (snow/ice surface) and 4 (clear) are not cloud
+        clear = (~np.isfinite(phase)) | (phase == 0) | (phase == 4)
+        clear |= (~np.isfinite(tau)) | (tau < 0.05)
+        tau = np.where(clear, 0.0, np.clip(tau, 0.05, 150.0))
+        ice = np.isin(np.nan_to_num(phase, nan=-1), [2, 6, 7])
+        reff = np.where(np.isfinite(reff), np.clip(reff, 2.0, 60.0),
+                        np.where(ice, 30.0, 10.0))
+        phase_id = np.where(ice, 2, 1).astype(np.uint8)
+        meta = {
+            "source": "gcc_v2a",
+            "gcc_file": str(gcc_path),
+            "gcc_region": fields["region"],
+            "gcc_indices": fields["indices"],
+            "time": cfg["time"],
+            "note": "cloud_top/bottom/effective height + COD + reff + phase",
+        }
+    else:
+        log("L1: reading GOES-19 ABI L2 (fallback)")
+        ny = nx = int(cfg.get("nxy", 1080))
+        fields = read_abi_l2_region(
+            cfg["lat0"], cfg["lat1"], cfg["lon0"], cfg["lon1"], ny, nx,
+            cfg["abi_l2_dir"], cfg["time"], log=log)
+        lat, lon = fields["lat"], fields["lon"]
+        tau = fields["tau"]
+        phase_id = fields["phase"]
+        reff = fields["reff"]
+        cth, cbh, ceh = fields["cth"], fields["cbh"], fields["ceh"]
+        clear = fields["clear"]
+        ice = phase_id == 2
+        emis = np.full_like(tau, np.nan)
+        meta = {
+            "source": "goes19_abi_l2",
+            "time": cfg["time"],
+            "note": "COD + CPS + TEMP; CTH from TEMP via ISA lapse rate; "
+                    "no cloud bottom height -> CTH-2 km",
+        }
+
+    ext, norm = _profile(cth, cbh, ceh, tau)
+    g = np.where(ice, 0.80, 0.85).astype(np.float32)
+    ssa = np.full_like(tau, 0.999, dtype=np.float32)
+
+    cloud_frac = float((tau > 0.05).mean())
+    log(f"L1: grid {tau.shape}, cloud fraction {cloud_frac:.3f}, "
+        f"tau p50 {np.nanpercentile(tau[tau > 0], 50) if (tau > 0).any() else 0:.2f}")
+
+    out_npz = data_dir / "l1_field.npz"
+    np.savez_compressed(
+        out_npz,
+        ext=ext, reff=reff.astype(np.float32), phase=phase_id,
+        ice=ice.astype(np.uint8), g=g, ssa=ssa,
+        tau_col=tau.astype(np.float32), cth=cth.astype(np.float32),
+        cbh=cbh.astype(np.float32), ceh=ceh.astype(np.float32),
+        lat=lat, lon=lon, z=Z, time=str(cfg["time"]),
+        clear=clear.astype(np.uint8), emittance=emis.astype(np.float32),
+    )
+    stats = {
+        "source": meta["source"],
+        "grid": list(tau.shape),
+        "nz": int(len(Z)),
+        "dz_km": DZ_KM,
+        "cloud_fraction": cloud_frac,
+        "tau_p50": float(np.nanpercentile(tau[tau > 0], 50)) if (tau > 0).any() else 0.0,
+        "tau_p95": float(np.nanpercentile(tau[tau > 0], 95)) if (tau > 0).any() else 0.0,
+        "cth_p50": float(np.nanpercentile(cth[~clear], 50)) if (~clear).any() else 0.0,
+        "cth_p95": float(np.nanpercentile(cth[~clear], 95)) if (~clear).any() else 0.0,
+        "reff_p50": float(np.nanpercentile(reff[~clear], 50)) if (~clear).any() else 0.0,
+        "ice_fraction": float(ice.mean()),
+        "provenance": meta,
+    }
+    save_json(Path(cfg["out"]) / "l1_stats.json", stats)
+    _plots(cfg, tau, cth, cbh, ceh, ext, lat, lon, clear)
+    log(f"L1: wrote {out_npz}")
+    return stats
+
+
+def _plots(cfg, tau, cth, cbh, ceh, ext, lat, lon, clear):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    out = Path(cfg["out"])
+    extent = [cfg["lon0"], cfg["lon1"], cfg["lat0"], cfg["lat1"]]
+    fig, ax = plt.subplots(figsize=(7.2, 6.4), constrained_layout=True)
+    im = ax.imshow(np.where(clear, np.nan, tau), origin="upper", extent=extent,
+                   cmap="viridis", vmin=0, vmax=50, aspect="auto")
+    ax.set_title("L1 column cloud optical depth")
+    ax.set_xlabel("longitude"); ax.set_ylabel("latitude")
+    fig.colorbar(im, ax=ax, shrink=0.85, label="tau")
+    fig.savefig(out / "l1_tau.png", dpi=150)
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(7.2, 6.4), constrained_layout=True)
+    im = ax.imshow(np.where(clear, np.nan, cth), origin="upper", extent=extent,
+                   cmap="plasma", vmin=0, vmax=16, aspect="auto")
+    ax.set_title("L1 cloud top height (km)")
+    ax.set_xlabel("longitude"); ax.set_ylabel("latitude")
+    fig.colorbar(im, ax=ax, shrink=0.85, label="km")
+    fig.savefig(out / "l1_cth.png", dpi=150)
+    plt.close(fig)
+
+    # cross-section through the middle row: extinction, with top/bottom
+    iy = tau.shape[0] // 2
+    fig, ax = plt.subplots(figsize=(9.0, 4.2), constrained_layout=True)
+    im = ax.imshow(ext[:, iy, :], origin="lower", aspect="auto",
+                   extent=[cfg["lon0"], cfg["lon1"], 0, Z[-1]],
+                   cmap="gray_r", vmin=0, vmax=np.nanpercentile(ext, 99.5) + 1e-6)
+    ax.plot(lon, cth[iy], color="tab:red", lw=0.8, label="cloud top")
+    ax.plot(lon, cbh[iy], color="tab:blue", lw=0.8, label="cloud bottom")
+    ax.set_xlim(cfg["lon0"], cfg["lon1"]); ax.set_ylim(0, 16)
+    ax.set_title(f"L1 cross-section at lat={lat[iy]:.1f} (extinction, 1/km)")
+    ax.set_xlabel("longitude"); ax.set_ylabel("height (km)")
+    ax.legend(loc="upper right", fontsize=7)
+    fig.colorbar(im, ax=ax, shrink=0.9, label="1/km")
+    fig.savefig(out / "l1_cross_section.png", dpi=150)
+    plt.close(fig)
