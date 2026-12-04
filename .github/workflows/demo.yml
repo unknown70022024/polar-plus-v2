@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  GCC_URL: https://satcorps.larc.nasa.gov/prod/GCC-GEO-LEO/v2a/visst-pixel-netcdf/2026/11/22/satcorps-gcc.v02a.geoleo.glob-comp.2026326.1700.3km.nc
+  PYTHONUNBUFFERED: "1"
+
 concurrency:
   group: polar-plus-v2-demo
   cancel-in-progress: true
@@ -23,12 +27,12 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Fetch GCC + ABI inputs
+      - name: Fetch ABI reference inputs
         run: bash scripts/fetch_data.sh data
-      - name: Run L1 -> L2 -> L3
+      - name: Run L1 -> L2 -> L3 (remote GCC range read)
         run: |
-          python run_demo.py \
-            --source gcc --gcc data/gcc.nc \
+          python -u run_demo.py \
+            --source gcc --gcc "$GCC_URL" \
             --abi-l2-dir data \
             --abi-c02 "data/OR_ABI-L1b-RadF-M6C02_G19_s20263261700216_e20263261709524_c20263261709560.nc" \
             --out out \

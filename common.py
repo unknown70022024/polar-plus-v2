@@ -96,6 +96,37 @@ def solar_geometry(lat, lon, t):
 # ---------------------------------------------------------------------------
 # GCC v2a
 # ---------------------------------------------------------------------------
+GCC_URL = ("https://satcorps.larc.nasa.gov/prod/GCC-GEO-LEO/v2a/"
+           "visst-pixel-netcdf/2026/11/22/"
+           "satcorps-gcc.v02a.geoleo.glob-comp.2026326.1700.3km.nc")
+
+
+def is_url(path):
+    return str(path).startswith(("http://", "https://"))
+
+
+def open_gcc(path, block_size=4 << 20):
+    """Open a local GCC file, or a remote one with HTTP range reads.
+
+    The remote file is HDF5. h5py is given a seekable fsspec file, so only the
+    HDF5 metadata plus the chunks that overlap the requested crop are fetched.
+    A 30x30 degree crop at 1/36 degree touches at most a few 1620x3240 chunks
+    per variable instead of the whole 1.42 GB granule.
+
+    Returns (h5py.File, owner); close the h5py file first, then owner if set.
+    """
+    import h5py
+    if not is_url(path):
+        return h5py.File(str(path), "r"), None
+    import fsspec
+    fo = fsspec.open(
+        str(path), "rb", block_size=block_size,
+        cache_type="blockcache",
+        cache_options={"maxblocks": 64},
+    ).open()
+    return h5py.File(fo, "r"), fo
+
+
 # name -> (scale, fill, valid_lo, valid_hi)  (valid range optional)
 GCC_SPEC = {
     "cloud_top_height":      (0.001, 65535, 1, 25000),
@@ -115,12 +146,12 @@ def gcc_region_indices(lat, lon, lat0, lat1, lon0, lon1):
     """GCC lat is descending, lon ascending; return y0,y1,x0,x1."""
     if float(lat[0]) < float(lat[-1]):
         y0 = int(np.searchsorted(lat, lat0))
-        y1 = int(np.searchsorted(lat, lat1))
+        y1 = int(np.searchsorted(lat, lat1, side="right"))
     else:
         y0 = int(np.searchsorted(-lat, -lat1))
-        y1 = int(np.searchsorted(-lat, -lat0))
+        y1 = int(np.searchsorted(-lat, -lat0, side="right"))
     x0 = int(np.searchsorted(lon, lon0))
-    x1 = int(np.searchsorted(lon, lon1))
+    x1 = int(np.searchsorted(lon, lon1, side="right"))
     return y0, y1, x0, x1
 
 
@@ -136,15 +167,21 @@ def decode_gcc(raw, scale, fill, lo=None, hi=None):
 
 
 def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
-    """Read a lat/lon crop of a local GCC NetCDF4/HDF5 file.
+    """Read a lat/lon crop of a local or remote GCC NetCDF4/HDF5 file.
 
+    For a URL only the chunks overlapping the crop are fetched (HTTP Range).
     Returns a dict with the decoded variables plus `lat`, `lon`, `region`.
     """
-    import h5py
+    import time
+
     path = str(path)
     if variables is None:
         variables = list(GCC_SPEC)
-    with h5py.File(path, "r") as h:
+    t_open = time.time()
+    h, owner = open_gcc(path)
+    try:
+        log(f"  GCC open ({'remote range' if owner else 'local'}): "
+            f"{time.time()-t_open:.2f}s")
         lat = h["lat"][:]
         lon = h["lon"][:]
         y0, y1, x0, x1 = gcc_region_indices(lat, lon, lat0, lat1, lon0, lon1)
@@ -153,17 +190,26 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None, log=print):
             "lon": np.asarray(lon[x0:x1], dtype=np.float32),
             "region": [float(lat0), float(lat1), float(lon0), float(lon1)],
             "indices": [int(y0), int(y1), int(x0), int(x1)],
+            "path": path,
         }
+        log(f"  GCC crop rows {y0}:{y1} cols {x0}:{x1} "
+            f"({y1-y0}x{x1-x0} px)")
         for name in variables:
             if name not in h:
                 log(f"  GCC variable missing: {name}")
                 continue
             d = h[name]
             scale, fill, lo, hi = GCC_SPEC[name]
+            t0 = time.time()
             sub = d[0, y0:y1, x0:x1]
             out[name] = decode_gcc(sub, scale, fill, lo, hi)
             frac = float(np.isfinite(out[name]).mean())
-            log(f"  GCC {name:24s} {out[name].shape} valid={frac*100:5.1f}%")
+            log(f"  GCC {name:24s} {out[name].shape} "
+                f"valid={frac*100:5.1f}% ({time.time()-t0:.1f}s)")
+    finally:
+        h.close()
+        if owner is not None:
+            owner.close()
     return out
 
 
@@ -192,7 +238,8 @@ def abi_scan_axes(h5file):
     return xs, ys
 
 
-def abi_sample(h5file, var, lat, lon, scale=1.0, fill=None, order=1, margin=6):
+def abi_sample(h5file, var, lat, lon, scale=1.0, fill=None, offset=0.0,
+               order=1, margin=6):
     """Sample an ABI L1b/L2 field on a (lat, lon) grid.
 
     The variable array is 21696^2 (L1b) or 5424^2 (L2). Only the bounding box
@@ -223,7 +270,7 @@ def abi_sample(h5file, var, lat, lon, scale=1.0, fill=None, order=1, margin=6):
     bad = np.zeros(sub.shape, bool)
     if fill is not None:
         bad |= sub == np.asarray(fill).ravel()[0]
-    v = sub.astype(np.float32) * np.float32(scale)
+    v = sub.astype(np.float32) * np.float32(scale) + np.float32(offset)
     if fill is not None:
         v[bad] = np.nan
     # fractional pixel indices inside the subset
@@ -257,14 +304,16 @@ def read_abi_l2_region(lat0, lat1, lon0, lon1, ny, nx, abi_dir, time, log=print)
     if not all(files.values()):
         raise FileNotFoundError(f"missing ABI L2 files in {abi_dir}: {files}")
 
-    def one(path, var, scale, fill=None):
+    def one(path, var, scale, fill=None, offset=0.0):
         with h5py.File(path, "r") as h:
-            v, _ = abi_sample(h, var, LAT, LON, scale=scale, fill=fill)
+            v, _ = abi_sample(h, var, LAT, LON, scale=scale, fill=fill,
+                              offset=offset)
         return v
 
     tau = one(files["cod"], "COD", 0.00244163, 65535)
     cps = one(files["cps"], "CPS", 0.00244163, 65535)
-    temp = one(files["temp"], "TEMP", 0.00244163, 65535)
+    # ACHTF TEMP has add_offset=180.0 K; without it CTH is pinned at 14-16 km
+    temp = one(files["temp"], "TEMP", 0.00244163, 65535, offset=180.0)
     prob = one(files["mask"], "Cloud_Probabilities", 1.5261e-05, 65535)
     # cloud top height from cloud-top temperature with a standard lapse rate
     cth = np.clip((288.15 - temp) / 6.5, 0.5, 16.0)
@@ -290,8 +339,7 @@ def read_abi_c02(path, lat, lon, time, kappa0=0.0018891999498009682, log=print):
     LON, LAT = np.meshgrid(np.asarray(lon), np.asarray(lat))
     with h5py.File(path, "r") as h:
         rad, _ = abi_sample(h, "Rad", LAT, LON, scale=np.float32(0.15859237),
-                            fill=4095, order=1)
-        rad = rad + np.float32(-20.289911)
+                            fill=4095, offset=np.float32(-20.289911), order=1)
         dqf, _ = abi_sample(h, "DQF", LAT, LON, scale=1.0, fill=255, order=0)
     mu0, _, _, _ = solar_geometry(LAT, LON, time)
     rho = rad * kappa0 / np.maximum(mu0, 0.05)

@@ -19,7 +19,7 @@ import argparse
 import json
 from pathlib import Path
 
-from common import ensure_dir, save_json
+from common import GCC_URL, ensure_dir, save_json
 from l1_field import build_l1
 from l2_rt import run_l2
 from l3_instrument import run_l3
@@ -28,7 +28,8 @@ from l3_instrument import run_l3
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--source", choices=["gcc", "abi_l2"], default="gcc")
-    p.add_argument("--gcc", default="data/gcc.nc")
+    p.add_argument("--gcc", default=GCC_URL,
+                   help="local GCC .nc path or HTTP URL (remote = range reads)")
     p.add_argument("--abi-l2-dir", default="data")
     p.add_argument("--abi-c02", default="")
     p.add_argument("--out", default="out")
@@ -98,8 +99,8 @@ def write_report(cfg, l1, l2, l3):
                  "are not modelled.")
     lines.append("- The ABI C02 0.5 km image is used as a reference/gate, not as "
                  "a runtime texture.")
-    lines.append("- The surface albedo is a constant 0.06; no land/sea mask in "
-                 "this demo, so land is too dark.")
+    lines.append("- The surface albedo is a constant 0.12; no land/sea mask in "
+                 "this demo, so land/sea contrast is approximated.")
     lines.append("")
     lines.append("## Files")
     lines.append("")

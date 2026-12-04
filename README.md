@@ -42,8 +42,18 @@ needed for true multi-layer structure.
 
 The **ABI L2 fallback** (`--source abi_l2`) uses GOES-19 `COD2KMF` + `CPSF` +
 `ACHTF` + `ACMF`. It estimates cloud top height from cloud-top temperature via
-an ISA lapse rate and sets cloud base to `CTH - 2 km`. It exists so the demo can
-run without downloading the 1.4 GB GCC file; the GitHub workflow uses GCC.
+an ISA lapse rate and sets cloud base to `CTH - 2 km`. It is kept as a backup
+and for local runs; the demo path is GCC.
+
+## Partial GCC reads
+
+The GCC granule is 1.42 GB, but L1 does not download it. The file is HDF5; each
+cloud variable is stored in 1620x3240 chunks (2160x4320 for uint8 variables).
+`common.open_gcc()` gives h5py a seekable HTTP file backed by fsspec range
+requests, so opening the granule and reading a 30x30 degree crop fetches only
+the HDF5 metadata plus the few chunks that overlap the crop. At 1/36 degree the
+crop is 1080x1080 px, which touches one or two chunks per variable. The logs
+report the per-variable read time; typical volume is tens of MB, not 1.4 GB.
 
 ## What L2 does
 
@@ -53,7 +63,7 @@ run without downloading the 1.4 GB GCC file; the GitHub workflow uses GCC.
   receiver;
 - a two-stream diffuse term `R_col = tau'/(1+tau')`, `tau'=(1-g)tau`, for the
   multiple scattering a single-scattering calculation misses;
-- a Lambertian surface (constant 0.06 in this demo).
+- a Lambertian surface (constant 0.12 in this demo).
 
 It is **not** a full 3-D multiple-scattering solver. Gas absorption,
 polarisation, spherical geometry and a land/sea albedo map are out of scope and
@@ -61,7 +71,7 @@ listed in the report.
 
 ## What L3 does
 
-A Gaussian PSF (0.6 px), one global white point (0.90), a Reinhard tone curve
+A Gaussian PSF (0.6 px), one global white point (1.00), a Reinhard tone curve
 and sRGB encoding. The same transform is applied to the L2 render and to the
 ABI C02 reference, so the comparison is like-for-like. Metrics: Pearson r,
 RMSE, bias, scale-resolved high-pass correlation (3/6/12/24 km) and a radial
@@ -94,7 +104,8 @@ python run_demo.py --source abi_l2 --abi-l2-dir data \
 ## Run on GitHub Actions
 
 `.github/workflows/demo.yml` runs on pushes to `main` (and manually via
-`workflow_dispatch`). It downloads GCC + ABI inputs, runs the three stages,
+`workflow_dispatch`). It downloads the ABI reference/fallback inputs, reads the
+GCC crop remotely, runs the three stages,
 uploads `out/` as an artifact, and pushes the outputs to the `demo-output`
 branch for easy viewing.
 
@@ -121,5 +132,5 @@ branch for easy viewing.
 - The 3 km GCC grid has a ~6 km Nyquist; this demo cannot show 1 km texture.
   The ABI C02 0.5 km image is a reference, not a runtime texture.
 - L2 is single scattering + two-stream diffuse; no full multiple scattering.
-- Surface albedo is a constant 0.06; land is too dark.
+- Surface albedo is a constant 0.12; there is no land/sea mask.
 - Night side is not rendered in this demo (the scene is daylit).

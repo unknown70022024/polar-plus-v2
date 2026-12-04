@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Fetch the demo inputs. GCC is the product path; ABI L2 is the fallback;
-# ABI C02 0.5 km is the reference/gate. GitHub runners reach NASA/NOAA fast;
-# the local machine does not, which is why this runs in Actions.
+# Fetch the demo's ABI reference inputs (the L3 gate).
+# GCC is NOT downloaded: run_demo.py reads only the needed HDF5 chunks of the
+# remote GCC granule over HTTP Range. A full GCC file is ~1.42 GB; the needed
+# 30x30 degree crop is a few chunks (~40-80 MB) and is fetched during L1.
 set -u
 D="${1:-data}"
 mkdir -p "$D"
-
-GCC_URL="https://satcorps.larc.nasa.gov/prod/GCC-GEO-LEO/v2a/visst-pixel-netcdf/2026/11/22/satcorps-gcc.v02a.geoleo.glob-comp.2026326.1700.3km.nc"
 
 ABI_L2_BASE="https://noaa-goes19.s3.amazonaws.com"
 ABI_L2_FILES=(
@@ -24,21 +23,11 @@ get() {  # url, out
   curl -L --retry 10 --retry-delay 3 --retry-all-errors -C - -o "$2" "$1" || true
 }
 
-get "$GCC_URL" "$D/gcc.nc"
-if [ -s "$D/gcc.nc" ]; then
-  if python -c "import h5py,sys; h5py.File(sys.argv[1],'r').close()" "$D/gcc.nc" 2>/dev/null; then
-    echo "GCC ok: $(ls -lh "$D/gcc.nc")"
-  else
-    echo "GCC file is not a valid HDF5; removing so L1 falls back to ABI L2"
-    rm -f "$D/gcc.nc"
-  fi
-fi
-
 for f in "${ABI_L2_FILES[@]}"; do
   out="$D/$(basename "$f")"
   get "$ABI_L2_BASE/$f" "$out"
 done
 get "$ABI_L2_BASE/$ABI_C02" "$D/$(basename "$ABI_C02")"
 
-echo "--- inputs ---"
+echo "--- inputs (GCC is read remotely, not stored here) ---"
 ls -lh "$D"/*.nc 2>/dev/null || true

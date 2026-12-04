@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from common import (ensure_dir, read_gcc_region, read_abi_l2_region,
+from common import (ensure_dir, is_url, read_gcc_region, read_abi_l2_region,
                     save_json)
 
 DZ_KM = 0.5
@@ -80,7 +80,9 @@ def build_l1(cfg, log=print):
     data_dir = ensure_dir(Path(cfg["out"]).parent / "data")
     source = cfg.get("source", "gcc")
     gcc_path = cfg.get("gcc")
-    if source == "gcc" and (not gcc_path or not Path(gcc_path).exists()):
+    gcc_missing = (not gcc_path) or (
+        not is_url(gcc_path) and not Path(gcc_path).exists())
+    if source == "gcc" and gcc_missing:
         log(f"GCC file not found ({gcc_path}); falling back to ABI L2")
         source = "abi_l2"
 
@@ -90,8 +92,7 @@ def build_l1(cfg, log=print):
             gcc_path, cfg["lat0"], cfg["lat1"], cfg["lon0"], cfg["lon1"],
             variables=["cloud_top_height", "cloud_bottom_height",
                        "cloud_eff_height", "cloud_optical_depth",
-                       "cloud_eff_particle_size", "cloud_phase",
-                       "cloud_emittance", "ref_0.63um", "BT_10.8um"],
+                       "cloud_eff_particle_size", "cloud_phase"],
             log=log)
         lat, lon = fields["lat"], fields["lon"]
         tau = np.asarray(fields.get("cloud_optical_depth", np.nan), np.float32)
@@ -113,7 +114,8 @@ def build_l1(cfg, log=print):
             "gcc_region": fields["region"],
             "gcc_indices": fields["indices"],
             "time": cfg["time"],
-            "note": "cloud_top/bottom/effective height + COD + reff + phase",
+            "note": "cloud_top/bottom/effective height + COD + reff + phase; "
+                    "remote HDF5 crop (only overlapping chunks downloaded)",
         }
     else:
         log("L1: reading GOES-19 ABI L2 (fallback)")
