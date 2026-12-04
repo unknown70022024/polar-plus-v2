@@ -38,13 +38,26 @@ jobs:
             --out out \
             --lat0 -5 --lat1 25 --lon0 -65 --lon1 -35 \
             --time 2026-11-22T17:00:21Z
-      - name: Night-side test (same L1 field, virtual local-noon sun)
+      - name: Night-hemisphere GCC crop (real night data, day-side radiation)
         run: |
-          python -u night_test.py \
-            --abi-c02 "data/OR_ABI-L1b-RadF-M6C02_G19_s20263261700216_e20263261709524_c20263261709560.nc" \
-            --out out \
-            --time 2026-11-22T05:00:00Z --ref-time 2026-11-22T17:00:21Z \
-            --lat0 -5 --lat1 25 --lon0 -65 --lon1 -35
+          python -u run_demo.py \
+            --source gcc --gcc "$GCC_URL" \
+            --abi-l2-dir data --abi-c02 "" \
+            --out out_night_gcc \
+            --lat0 -20 --lat1 20 --lon0 90 --lon1 150 \
+            --time 2026-11-22T17:00:00Z --sun-mode local_noon
+          python -u run_demo.py \
+            --source gcc --gcc "$GCC_URL" \
+            --abi-l2-dir data --abi-c02 "" \
+            --out out_night_control \
+            --lat0 -20 --lat1 20 --lon0 90 --lon1 150 \
+            --time 2026-11-22T17:00:00Z --sun-mode actual
+          cp out_night_gcc/l3_nadir.png out/night_gcc_dayfill.png
+          cp out_night_gcc/l3_oblique.png out/night_gcc_oblique.png
+          cp out_night_gcc/l2_nadir.png out/night_gcc_l2.png
+          cp out_night_control/l3_nadir.png out/night_gcc_actual.png
+          cp out_night_gcc/report.md out/night_gcc_report.md
+          rm -rf out_night_gcc out_night_control
       - name: Upload outputs
         uses: actions/upload-artifact@v4
         with:

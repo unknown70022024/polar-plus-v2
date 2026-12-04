@@ -77,18 +77,22 @@ ABI C02 reference, so the comparison is like-for-like. Metrics: Pearson r,
 RMSE, bias, scale-resolved high-pass correlation (3/6/12/24 km) and a radial
 power spectrum.
 
-## Night-side daylight test
+## Night-hemisphere GCC test
 
 The pipeline is meant to produce a global cloud field, so the night side
-matters. `night_test.py` keeps the same L1 field and runs L2 twice:
+matters. The workflow also reads a **real night-hemisphere GCC crop** (lat
+`-20..20`, lon `90..150`, 17:00 UTC; the local time there is night) and builds
+L1 only from that night data. L2 is then run twice:
 
-1. **actual sun** at `05:00 UTC` (the scene is on the night side) -> `R = 0`;
-2. **virtual local-noon sun** -> every pixel gets a day-side solar geometry.
+1. **actual sun** -> the scene is dark, `R = 0` (black control);
+2. **virtual local-noon sun** (`--sun-mode local_noon`) -> every pixel gets a
+   day-side solar geometry.
 
 Only the sun direction changes. Cloud optical depth, height, particle size,
 phase, surface and the L2/L3 operators are untouched, so the visible texture
-is the same observed GCC field. The daytime ABI C02 image is the reference for
-both runs. On the CLI the same switch is `--sun-mode local_noon`.
+is the real observed night-hemisphere GCC field. There is no ABI reference
+there (it is night and outside the GOES-19 disk); the point is the rendered
+night data, not a daytime match.
 
 ## Demo scene
 
