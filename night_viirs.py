@@ -59,9 +59,9 @@ def parse_args():
                    choices=["log", "loglinear", "asinh", "linear", "reinhard"],
                    default="loglinear")
     p.add_argument("--psf", type=float, default=1.0)
-    p.add_argument("--black", type=float, default=0.02,
+    p.add_argument("--black", type=float, default=0.006,
                    help="display black point in reflectance (fixed exposure)")
-    p.add_argument("--white", type=float, default=0.95,
+    p.add_argument("--white", type=float, default=0.97,
                    help="display white point in reflectance (fixed exposure)")
     p.add_argument("--knee", type=float, default=0.35,
                    help="loglinear: reflectance where the log part hands over "
@@ -74,6 +74,16 @@ def parse_args():
                    help="Gaussian sigma in pixels applied to the retrieved COD "
                         "(retrieval noise control; 0 disables)")
     p.add_argument("--gamma", type=float, default=1.0)
+    p.add_argument("--sun-mode", choices=["moon", "structure"],
+                   default="moon",
+                   help="moon = the actual Moon (the 750 m track is moonlit); "
+                        "structure = one fixed oblique light")
+    p.add_argument("--light-elev", type=float, default=15.0)
+    p.add_argument("--light-az", type=float, default=315.0)
+    p.add_argument("--a-surf", type=float, default=0.07,
+                   help="Lambertian surface albedo for the night ocean track")
+    p.add_argument("--geo-shade", type=float, default=0.5,
+                   help="cloud-top relief strength in L2 (0 = off)")
     p.add_argument("--no-compare", action="store_true")
     return p.parse_args()
 
@@ -188,12 +198,21 @@ def main():
             fld = build_field(src_t, valid, smooth=args.smooth)
             arr = l1_arrays({"source": "ncomp", "lat": lat[y0:y1],
                              "lon": lon[x0:x1], **fld}, {"time": args.time})
-            mu0, east, north, _, _ = lunar_geometry(LON, LAT, tscene)
+            if args.sun_mode == "structure":
+                el = np.radians(args.light_elev)
+                a = np.radians(args.light_az)
+                mu0 = np.full(LAT.shape, np.sin(el), np.float32)
+                east = np.full(LAT.shape, np.cos(el) * np.sin(a), np.float32)
+                north = np.full(LAT.shape, np.cos(el) * np.cos(a), np.float32)
+            else:
+                mu0, east, north, _, _ = lunar_geometry(LAT, LON, tscene)
             l1 = {"ext": arr["ext"], "tau_col": arr["tau"], "g": arr["g"],
                   "ssa": arr["ssa"], "z": Z, "ceh": arr["ceh"],
                   "cth": arr["cth"], "lat": lat[y0:y1], "lon": lon[x0:x1]}
             rt = _rt(l1, mu0.astype(np.float32), east.astype(np.float32),
-                     north.astype(np.float32), 0.0, 0.0)
+                     north.astype(np.float32), 0.0, 0.0,
+                     geo_shade=args.geo_shade,
+                     a_surf=args.a_surf)
             R[y0:y1, x0:x1] = rt["R"]
             TAU[y0:y1, x0:x1] = arr["tau"]
             CTH[y0:y1, x0:x1] = arr["cth"]
@@ -232,6 +251,8 @@ def main():
         "smooth_px": args.smooth, "gamma": args.gamma,
         "black": args.black, "white": args.white,
         "knee": args.knee, "knee_frac": args.knee_frac,
+        "sun_mode": args.sun_mode, "geo_shade": args.geo_shade,
+        "light_elev": args.light_elev, "light_az": args.light_az,
         "img_max": int(img.max()), "frac_255": float((img == 255).mean()),
         "R_p50": float(np.nanpercentile(R, 50)),
         "R_p95": float(np.nanpercentile(R, 95)),

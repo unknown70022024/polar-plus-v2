@@ -103,8 +103,11 @@ The night side has two paths, both driven by real observations:
    `--stride 3`, i.e. it averaged 3x3 GCC blocks before any physics ran and
    threw away two thirds of the 1/36 deg grid.  The tiled renderer keeps the
    native 3 km grid, walks the hemisphere in 30 deg tiles, and stitches one
-   full-resolution image.  It is lit by a virtual local-noon sun (the
-   night-as-day test) and masked by the **actual** solar terminator.
+   full-resolution image.  It is lit by one fixed oblique light
+   (`--sun-mode structure`, 15 deg elevation) so that an opaque cloud top
+   shows its relief everywhere, and it is masked by the **actual** solar
+   terminator.  The real Moon is available as `--sun-mode moon`; see
+   "Why the light is a fixed oblique source" below.
 2. **Regional: 750 m VIIRS NCOMP** (`night_viirs.py`).  NOAA's operational
    NCOMP EDR retrieves cloud optical depth and effective radius from the VIIRS
    Day/Night Band under moonlight at 750 m; CloudHeight supplies CTH,
@@ -117,6 +120,76 @@ The night side has two paths, both driven by real observations:
 The night field is real either way: the GCC COD/CTH/reff/phase or the NCOMP
 COD/reff/CTH/phase.  Nothing is synthesised; the only model is the vertical
 arrangement inside a column and the radiative operator.
+
+### v3: the flat plates were the operator, not the tone curve
+
+Everything above (in-layer attenuation, `loglinear`, the white point) moved
+pixels around inside a field that at 3 km was **mostly constant**.  Measuring
+the operator, not the display, found why:
+
+| measurement | value |
+|---|---|
+| `shadow = exp(-tau_sun_eff)` percentiles | p1 0.000 / p10 0.067 / **p50 1.000** / p90 1.000 |
+| `corr(shadow, R)` inside the saturated class | **0.995** |
+| 3x3 local std of the display code, saturated class | **0.32 codes** (56.5% below 0.5) |
+| `corr(R, CTH)` inside the saturated class | -0.51 (globally), -0.195 on a 540x540 crop |
+
+`shadow` had only two values, 0 and 1, so `R = GAIN * R_col * (...)*(0.55+0.45*shadow)`
+painted **two grey levels with hard edges**, and inside the `tau=32` plateau that
+switch was the *entire* source of variation (0.995).  Cloud top height varied
+from 1.8 to 14.5 km in the same region and changed nothing.
+
+The fix is `geoshade.py`, a continuous geometric term applied to the cloud
+reflectance:
+
+1. **Slope illumination**: the normal of the retrieved `CTH` field dotted with
+   the light direction, normalised so a flat top gives exactly 1.0;
+2. **Height-field self-shadowing**: along the light azimuth a pixel is shaded
+   when an upstream top rises above the light ray by more than `cot(sza)`,
+   using a soft relative threshold instead of a 0/1 test;
+3. gated by a smooth ramp on `tau` (4 to 12) so thin cloud and clear sky keep
+   their own reflectance;
+4. the bright end rolls off with a tanh knee at +15% so an already-opaque
+   cloud never clips at 1.0 -- the "dead white" failure mode.
+
+Measured over the full 3 km hemisphere (`out/night_tiles.json`, image max 252,
+`clip_frac` 0.0):
+
+| metric | before | after |
+|---|---|---|
+| 3x3 local std, saturated class | 0.32 codes | **3.05 codes** |
+| share of saturated pixels below 0.5 codes | 56.5% | 23.4% |
+| display codes 0-255 used in the saturated class | ~3 | 60+ |
+| pixels at 255 | 0 | 0 |
+
+![before / after](docs/night_v3_before_after.jpg)
+
+Two further data-side fixes came out of the same measurement:
+
+* **Speckle.**  GCC's optical depth is a per-pixel LUT look-up and returns
+  isolated spikes; 4% of cloud pixels have no cloudy 8-neighbour.  Rendered at
+  3 km those are salt-and-pepper noise, not structure.  `--despeckle 3` (median)
+  plus a mask-normalised `--smooth 0.7` removes them.
+* **Surface albedo.**  `_FillValue` in `cloud_optical_depth` is **not** a
+  missing retrieval: `cloud_phase` there is 0 or 4, i.e. clear sky (100% of the
+  fill pixels).  Those pixels need a *surface*, and the file has `surface_type`.
+  `common.SURFACE_ALBEDO` is measured from this granule's own clear day-side
+  `ref_0.63um` (water 0.073, cropland 0.126, barren 0.204, ...); the snow
+  classes keep literature values.  GCC's `surface_type` is a 0.25 deg map, so
+  its 8-pixel class edges are smoothed (`--surf-smooth 2.5`) and the whole
+  surface is scaled by `--surf-gain 0.6` so the cloud stays the subject.
+
+### Why the light is a fixed oblique source
+
+At 2026-11-22 17:00 the Moon is above the horizon for 91.4% of the night
+hemisphere (sublunar point 17.3 N, 73.5 E), so `--sun-mode moon` is a valid
+product and it is what the 750 m path uses.  But the Moon is nearly overhead
+over China (mu0 = 0.81 at 30 N 110 E), and an overhead light produces almost no
+self-shadowing at 3 km: measured `hp_corr` of the shaded render against the DNB
+degraded rather than improved.  The 3 km product therefore uses one fixed
+oblique light (15 deg elevation, 315 deg azimuth) and says so: it is a
+hillshade light for structure, not the real Moon.  The real-Moon render is
+still available and is the physically honest control.
 
 ### Why the 3 km image clipped to white
 
@@ -188,11 +261,13 @@ sun is as bright as thin cloud -- hence grey.  0.03 puts them at black.
 
 ![China diagnosis](docs/night_china_diagnosis.jpg)
 
-The **grey plates** are a separate, also real effect: GCC's clear/cloud mask is
-produced on 4x4 pixel blocks and the night COD LUT is coarse, so clear sky and
-thin cloud alternate in 12 km blocks.  Clear pixels were being drawn with the
-daytime 0.12 surface albedo, which reads as flat grey cloud; the night renderer
-now uses 0.03 and they fall to near-black.
+The **grey plates** were the 41.4% clear-sky pixels drawn with a constant 0.12
+(albedo) x mu0, which is as bright as thin cloud.  They are now drawn with the
+per-`surface_type` albedo scaled by 0.6, and the display black point is 0.006
+instead of 0.02, so a dark moonlit surface stays visible while cloud remains
+much brighter.  (An earlier version of this paragraph blamed 4x4 blocks in the
+cloud mask; re-measuring the raw granule showed no block structure in
+`cloud_optical_depth` -- the only 8-pixel blockiness is in `surface_type`.)
 
 ## Demo scene
 

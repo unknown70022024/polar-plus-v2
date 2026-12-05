@@ -25,6 +25,7 @@ from scipy.ndimage import shift as nd_shift, map_coordinates
 
 from common import (ensure_dir, parse_time, save_json, solar_geometry,
                    subsolar_point, lunar_geometry)
+from geoshade import cloud_shading
 
 A_SURF = 0.12          # Lambertian surface albedo (ocean + aerosol; no land mask)
 SURF_NOTE = "constant 0.12; no land/sea mask in this demo"
@@ -58,7 +59,8 @@ def _phase_hg(cos_theta, g):
     return ((1.0 - g * g) / denom ** 1.5).astype(np.float32)
 
 
-def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print, a_surf=None):
+def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print, a_surf=None,
+        geo_shade=0.0, binary_shadow=None):
     """Run the single-scattering + two-stream operator for one view.
 
     `a_surf` overrides the Lambertian surface albedo for this call.  The night
@@ -66,7 +68,19 @@ def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print, a_surf=None):
     albedo and no land/sea/snow mask, the 0.12 daytime value turns every clear
     pixel into a flat grey plate that reads as cloud.  The surface model stays
     the stated constant-albedo simplification.
+
+    `binary_shadow` selects the legacy 0/1 `(0.55+0.45*shadow)` term.  It
+    defaults to on when `geo_shade` is 0 and off when `geo_shade` is on: the
+    two are alternative models of the same physical effect and must not be
+    stacked.
+
+    `geo_shade` (0 = off) multiplies the cloud term by the cloud-top relief
+    from `geoshade.cloud_shading`: slope illumination plus height-field
+    self-shadowing.  See that module for why the old binary shadow switch
+    could not produce relief no matter what the display did.
     """
+    if binary_shadow is None:
+        binary_shadow = not bool(geo_shade)
     ext = l1["ext"].astype(np.float32)       # (nz, ny, nx), 1/km
     tau_col = l1["tau_col"].astype(np.float32)
     g = l1["g"].astype(np.float32)
@@ -142,13 +156,29 @@ def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print, a_surf=None):
 
     tau_eff = (1.0 - g) * tau_col
     R_col = tau_eff / (1.0 + tau_eff)
-    R_diffuse = CLOUD_ALBEDO_GAIN * R_col * (1.0 - np.exp(-tau_col / mu_safe)) * (0.55 + 0.45 * shadow)
+    # The binary shadow switch `0.55 + 0.45*shadow` is kept for the legacy
+    # (geo-shade off) path only.  When the geometry term is on it is replaced
+    # by the continuous shading, because a 0/1 multiplier at 3 km produces
+    # salt-and-pepper noise, not relief.
+    if binary_shadow:
+        shadow_term = 0.55 + 0.45 * shadow
+    else:
+        shadow_term = np.ones_like(shadow)
+    R_diffuse = CLOUD_ALBEDO_GAIN * R_col * (1.0 - np.exp(-tau_col / mu_safe)) * shadow_term
     if a_surf is None:
         a_surf = A_SURF
-    R_surf = float(a_surf) * np.exp(-tau_col * (1.0 / mu_safe + 1.0 / mu_view)) * mu0
+    alb = np.asarray(a_surf, np.float32)
+    R_surf = alb * np.exp(-tau_col * (1.0 / mu_safe + 1.0 / mu_view)) * mu0
+    R_cloud = R_single + R_diffuse
+    shade = None
+    if geo_shade:
+        gs = cloud_shading(cth, tau_col, mu0, east, north, lat, lon,
+                           strength=float(geo_shade))
+        shade = gs["shade"]
+        R_cloud = R_cloud * shade
     # 1.0 is the physical ceiling for a non-glinting Lambertian scene; the old
     # 2.0 clamp only existed because the thin-shell term could reach it.
-    R = np.clip(R_single + R_diffuse + R_surf, 0.0, 1.0)
+    R = np.clip(R_cloud + R_surf, 0.0, 1.0)
     R[night] = 0.0
     T_view = np.exp(-tau_col / mu_view)
     return {
@@ -156,6 +186,7 @@ def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print, a_surf=None):
         "R_single": R_single.astype(np.float32),
         "R_diffuse": R_diffuse.astype(np.float32),
         "R_surf": R_surf.astype(np.float32),
+        "shade": (shade.astype(np.float32) if shade is not None else None),
         "T_view": T_view.astype(np.float32),
         "shadow": shadow.astype(np.float32),
         "tau_sun_eff": tau_sun_eff.astype(np.float32),

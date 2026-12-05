@@ -192,7 +192,44 @@ GCC_SPEC = {
     "ref_0.63um":            (0.0001, 65535, 0, 32767),
     "solar_zenith":          (0.01, -32768, -18000, 18000),
     "BT_10.8um":             (0.01, 65535, 18000, 40000),
+    "surface_type":          (1.0, 255, 0, 254),
 }
+
+# Broadband 0.63 um albedo per GCC `surface_type` (IGBP-like 1-20).
+#
+# The entries marked *measured* are the median clear-sky day-side BRF of this
+# product, taken from the same granule's `ref_0.63um` over pixels whose
+# `cloud_optical_depth` is fill (i.e. no cloud) and solar zenith < 60 deg.
+# That replaces the previous single constant 0.12/0.03 with an observation.
+# The snow classes (15, 19, 20) had no uncontaminated day-side sample in this
+# granule -- their apparent BRF above 1.0 is cloud contamination -- so those
+# keep literature values for snow.
+SURFACE_ALBEDO = {
+    0: 0.070,   # water (fill class)
+    1: 0.199,   # evergreen needleleaf      (measured)
+    2: 0.113,   # evergreen broadleaf       (measured)
+    3: 0.120,   # deciduous needleleaf
+    4: 0.164,   # deciduous broadleaf       (measured)
+    5: 0.116,   # mixed forest              (measured)
+    6: 0.148,   # closed shrubland          (measured)
+    7: 0.207,   # open shrubland            (measured)
+    8: 0.162,   # woody savanna             (measured)
+    9: 0.149,   # savanna                   (measured)
+    10: 0.191,  # grassland                 (measured)
+    11: 0.100,  # permanent wetland
+    12: 0.126,  # cropland                  (measured)
+    13: 0.120,  # urban
+    14: 0.134,  # cropland mosaic           (measured)
+    15: 0.650,  # snow and ice (glacier)    (literature)
+    16: 0.204,  # barren                    (measured)
+    17: 0.073,  # water bodies              (measured)
+    18: 0.180,  # tundra
+    19: 0.600,  # snow-covered ground       (literature)
+    20: 0.650,  # permanent snow / ice      (literature)
+}
+SURFACE_ALBEDO_NOTE = ("per-`surface_type` albedo: measured from this "
+                       "granule's clear day-side ref_0.63um except the snow "
+                       "classes; replaces the constant 0.12/0.03")
 
 
 def gcc_region_indices(lat, lon, lat0, lat1, lon0, lon1):

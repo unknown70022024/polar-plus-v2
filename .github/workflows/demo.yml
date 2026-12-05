@@ -55,7 +55,7 @@ jobs:
             --phase data/night/CloudPhase_1700.nc \
             --mask data/night/CloudMask_1700.nc \
             --dnb data/dnb/dnb_1700.h5 --geo data/dnb/geo_1700.h5 \
-            --out out_night_750
+            --out out_night_750 --geo-shade 0.5 --sun-mode moon
           cp out_night_750/night_viirs_750m.png out/night_viirs_750m.png
           cp out_night_750/night_750_panels.png out/night_750_panels.png
           cp out_night_750/night_vs_dnb_preview.png out/night_vs_dnb_preview.png
@@ -73,8 +73,10 @@ jobs:
           python -u night_tiles.py \
             --gcc data/gcc.nc --out out_night3 \
             --lat0 -90 --lat1 90 --lon0 10 --lon1 180 \
-            --tile 30 --stride 1 --sun-mode local_noon \
-            --stretch loglinear --white 0.95 --black 0.02 \
+            --tile 30 --stride 1 --sun-mode structure \
+            --light-elev 15 --light-az 315 --geo-shade 0.8 \
+            --despeckle 3 --smooth 0.7 --surf-gain 0.6 --surf-smooth 2.5 \
+            --halo 20 --stretch loglinear --white 0.97 --black 0.006 \
             --knee 0.35 --knee-frac 0.55
           cp out_night3/night_hemisphere.png out/night_hemisphere.png
           cp out_night3/night_hemisphere_3km.png out/night_hemisphere_3km.png
