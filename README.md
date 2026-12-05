@@ -13,7 +13,7 @@ stage.
 
 | layer | file | input | output |
 |---|---|---|---|
-| **L1** | `l1_field.py` | GCC v2a cloud properties (or GOES-19 L2 fallback) | `data/l1_field.npz`: `ext[z,y,x]` [1/km], `reff`, `phase`, `tau_col`, `cth/cbh/ceh` |
+| **L1** | `l1_field.py` | GCC v2a (3 km) or VIIRS NCOMP/CloudHeight (750 m) | `data/l1_field.npz`: `ext[z,y,x]` [1/km], `reff`, `phase`, `tau_col`, `cth/cbh/ceh` |
 | **L2** | `l2_rt.py` | `l1_field.npz` + solar geometry | `data/l2_radiance.npz`: TOA reflectance at nadir and at 45 deg view, single/diffuse/surface components |
 | **L3** | `l3_instrument.py` | `l2_radiance.npz` (+ ABI C02 reference) | `out/*.png`, `out/l3_metrics.json` |
 
@@ -61,8 +61,10 @@ report the per-variable read time; typical volume is tens of MB, not 1.4 GB.
 - a 3-D sun-shadow approximation: the optical depth above a layer is shifted
   horizontally along the solar azimuth by the layer's height above the shadow
   receiver;
-- a two-stream diffuse term `R_col = tau'/(1+tau')`, `tau'=(1-g)tau`, for the
-  multiple scattering a single-scattering calculation misses;
+- a direct-beam diffuse term `R_col = tau'/(mu0+tau')`, `tau'=(1-g)tau`, for
+  the multiple scattering a single-scattering calculation misses (the old
+  `tau/(1+tau)` form is the diffuse-incidence albedo and suppressed thin
+  cloud, turning night images into a hard cloud mask);
 - a Lambertian surface (constant 0.12 in this demo).
 
 It is **not** a full 3-D multiple-scattering solver. Gas absorption,
@@ -71,29 +73,37 @@ listed in the report.
 
 ## What L3 does
 
-A Gaussian PSF (0.6 px), one global white point (1.00), a Reinhard tone curve
-and sRGB encoding. The same transform is applied to the L2 render and to the
-ABI C02 reference, so the comparison is like-for-like. Metrics: Pearson r,
-RMSE, bias, scale-resolved high-pass correlation (3/6/12/24 km) and a radial
-power spectrum.
+A Gaussian PSF, one global exposure, and a selectable display response:
+`reinhard` for the daytime comparison, and `asinh`/`log` for the night side.
+The log response is a log-ratio between a low and a high reflectance
+percentile, which is how night imagers show a two-decade radiance range; the
+old log1p curve mapped the whole cloud deck into the top two display levels
+and hid exactly the texture this demo is judged on. The same transform is
+applied to the L2 render and to the reference. Metrics: Pearson r, RMSE,
+bias, scale-resolved high-pass correlation and a radial power spectrum.
 
-## Night-hemisphere GCC test
+## Night side
 
-The pipeline is meant to produce a global cloud field, so the night side
-matters. The workflow also reads a **real night-hemisphere GCC crop** (lat
-`-90..90`, lon `0..180`, 17:00 UTC; the local time there is night) and builds
-L1 only from that night data. It is sampled with `--stride 3` (9 km) so the
-hemisphere fits in a GitHub runner's memory; stride 1 is the full 3 km grid. L2 is then run twice:
+The night side has two paths, both driven by real observations:
 
-1. **actual sun** -> the scene is dark, `R = 0` (black control);
-2. **virtual local-noon sun** (`--sun-mode local_noon`) -> every pixel gets a
-   day-side solar geometry.
+1. **Global: 3 km tiled GCC** (`night_tiles.py`).  The earlier hemisphere used
+   `--stride 3`, i.e. it averaged 3x3 GCC blocks before any physics ran and
+   threw away two thirds of the 1/36 deg grid.  The tiled renderer keeps the
+   native 3 km grid, walks the hemisphere in 30 deg tiles, and stitches one
+   full-resolution image.  It is lit by a virtual local-noon sun (the
+   night-as-day test) and masked by the **actual** solar terminator.
+2. **Regional: 750 m VIIRS NCOMP** (`night_viirs.py`).  NOAA's operational
+   NCOMP EDR retrieves cloud optical depth and effective radius from the VIIRS
+   Day/Night Band under moonlight at 750 m; CloudHeight supplies CTH,
+   CloudPhase/CloudTopTemp the phase, CloudMask the clear/cloud decision.  L1
+   is built at 750 m, L2 is lit by the **actual Moon** (ephemeris geometry,
+   94.7% illuminated at this overpass), and L3 uses the log response.  The
+   control is the DNB radiance from the same 6-minute overpass, divided by the
+   lunar cosine so the comparison is about cloud structure, not exposure.
 
-Only the sun direction changes. Cloud optical depth, height, particle size,
-phase, surface and the L2/L3 operators are untouched, so the visible texture
-is the real observed night-hemisphere GCC field. There is no ABI reference
-there (it is night and outside the GOES-19 disk); the point is the rendered
-night data, not a daytime match.
+The night field is real either way: the GCC COD/CTH/reff/phase or the NCOMP
+COD/reff/CTH/phase.  Nothing is synthesised; the only model is the vertical
+arrangement inside a column and the radiative operator.
 
 ## Demo scene
 
@@ -142,6 +152,11 @@ branch for easy viewing.
 | `out/l3_compare_abi.png` | L3 vs ABI C02 vs difference |
 | `out/l3_psd.png` | radial power spectrum |
 | `out/l3_anaglyph.png` | red/cyan parallax anaglyph |
+| `out/night_hemisphere.png` | 3 km tiled night hemisphere (GCC, log response) |
+| `out/night_viirs_750m.png` | 750 m night cloud image (NCOMP + Moon) |
+| `out/night_750_panels.png` | NCOMP COD / CTH / our render / DNB |
+| `out/night_vs_dnb_preview.png` | our 750 m render next to the DNB |
+| `out/night_750_psd.png` | 750 m power spectrum vs DNB |
 | `out/report.md` | measured report |
 
 ## Known limitations
@@ -149,8 +164,12 @@ branch for easy viewing.
 - L1 is one effective cloud layer per column; no true multi-layer profile.
 - Missing GCC cloud-top/bottom heights are filled from the nearest valid
   retrieval (not a constant), so large gaps are interpolated, not observed.
-- The 3 km GCC grid has a ~6 km Nyquist; this demo cannot show 1 km texture.
-  The ABI C02 0.5 km image is a reference, not a runtime texture.
+- The global night field is 3 km GCC; its Nyquist is ~6 km.  Sub-3 km texture
+  needs the 750 m NCOMP path, which only exists along VIIRS night overpasses
+  (it is a swath product, not a global grid).
 - L2 is single scattering + two-stream diffuse; no full multiple scattering.
 - Surface albedo is a constant 0.12; there is no land/sea mask.
-- Night side is not rendered in this demo (the scene is daylit).
+- NCOMP is a retrieval, so it has its own noise and clear/cloud decision; the
+  750 m image is smoother than the raw DNB but keeps real 750 m structure.
+- The 750 m render uses a nadir view; DNB at the swath edge is off-nadir, so
+  brightness is compared structurally, not radiometrically.

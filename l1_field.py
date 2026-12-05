@@ -94,6 +94,55 @@ def _fallbacks(fields):
     return cth, cbh, ceh
 
 
+def l1_arrays(fields, cfg, log=print):
+    """Decode one GCC/ABI window into the 3-D extinction field (no I/O).
+
+    This is the pure part of L1: the observation columns go in, the
+    extinction volume comes out.  `build_l1` adds the file handling; the tiled
+    night renderer calls this directly for each tile.
+    """
+    lat, lon = fields["lat"], fields["lon"]
+    source = fields.get("source", "gcc")
+    tau = np.asarray(fields.get("tau", fields.get("cloud_optical_depth", np.nan)),
+                     np.float32)
+    phase = np.asarray(fields.get("phase", fields.get("cloud_phase", np.nan)),
+                       np.float32)
+    reff = np.asarray(fields.get("reff",
+                                 fields.get("cloud_eff_particle_size", np.nan)),
+                      np.float32)
+    emis = np.asarray(fields.get("emittance", np.full_like(tau, np.nan)),
+                      np.float32)
+    cth, cbh, ceh = _fallbacks({
+        "cloud_top_height": fields.get("cth", fields.get("cloud_top_height")),
+        "cloud_bottom_height": fields.get("cbh", fields.get("cloud_bottom_height")),
+        "cloud_eff_height": fields.get("ceh", fields.get("cloud_eff_height")),
+    })
+    if source in ("abi_l2", "ncomp"):
+        clear = np.asarray(fields["clear"], bool)
+        ice = np.asarray(phase, np.int16) == 2
+    else:
+        # clear: phase 0 (snow/ice surface) and 4 (clear) are not cloud
+        clear = (~np.isfinite(phase)) | (phase == 0) | (phase == 4)
+        clear |= (~np.isfinite(tau)) | (tau < 0.05)
+        ice = np.isin(np.nan_to_num(phase, nan=-1), [2, 6, 7])
+    tau = np.where(clear, 0.0, np.clip(np.nan_to_num(tau, nan=0.0), 0.05, 150.0))
+    reff = np.where(np.isfinite(reff), np.clip(reff, 2.0, 60.0),
+                    np.where(ice, 30.0, 10.0))
+    phase_id = np.where(ice, 2, 1).astype(np.uint8)
+    ext, _ = _profile(cth, cbh, ceh, tau)
+    g = np.where(ice, 0.80, 0.85).astype(np.float32)
+    ssa = np.full_like(tau, 0.999, dtype=np.float32)
+    return {
+        "lat": lat, "lon": lon,
+        "tau": tau.astype(np.float32), "reff": reff.astype(np.float32),
+        "phase": phase_id, "ice": ice.astype(np.uint8),
+        "g": g, "ssa": ssa, "ext": ext,
+        "cth": cth.astype(np.float32), "cbh": cbh.astype(np.float32),
+        "ceh": ceh.astype(np.float32),
+        "clear": clear.astype(np.uint8), "emittance": emis.astype(np.float32),
+    }
+
+
 def build_l1(cfg, log=print):
     ensure_dir(cfg["out"])
     data_dir = ensure_dir(Path(cfg["out"]).parent / "data")
@@ -113,20 +162,7 @@ def build_l1(cfg, log=print):
                        "cloud_eff_height", "cloud_optical_depth",
                        "cloud_eff_particle_size", "cloud_phase"],
             stride=int(cfg.get("stride", 1)), log=log)
-        lat, lon = fields["lat"], fields["lon"]
-        tau = np.asarray(fields.get("cloud_optical_depth", np.nan), np.float32)
-        phase = np.asarray(fields.get("cloud_phase", np.nan), np.float32)
-        reff = np.asarray(fields.get("cloud_eff_particle_size", np.nan), np.float32)
-        emis = np.asarray(fields.get("cloud_emittance", np.nan), np.float32)
-        cth, cbh, ceh = _fallbacks(fields)
-        # clear: phase 0 (snow/ice surface) and 4 (clear) are not cloud
-        clear = (~np.isfinite(phase)) | (phase == 0) | (phase == 4)
-        clear |= (~np.isfinite(tau)) | (tau < 0.05)
-        tau = np.where(clear, 0.0, np.clip(tau, 0.05, 150.0))
-        ice = np.isin(np.nan_to_num(phase, nan=-1), [2, 6, 7])
-        reff = np.where(np.isfinite(reff), np.clip(reff, 2.0, 60.0),
-                        np.where(ice, 30.0, 10.0))
-        phase_id = np.where(ice, 2, 1).astype(np.uint8)
+        fields["source"] = "gcc"
         meta = {
             "source": "gcc_v2a",
             "gcc_file": str(gcc_path),
@@ -145,14 +181,7 @@ def build_l1(cfg, log=print):
         fields = read_abi_l2_region(
             cfg["lat0"], cfg["lat1"], cfg["lon0"], cfg["lon1"], ny, nx,
             cfg["abi_l2_dir"], cfg["time"], log=log)
-        lat, lon = fields["lat"], fields["lon"]
-        tau = fields["tau"]
-        phase_id = fields["phase"]
-        reff = fields["reff"]
-        cth, cbh, ceh = fields["cth"], fields["cbh"], fields["ceh"]
-        clear = fields["clear"]
-        ice = phase_id == 2
-        emis = np.full_like(tau, np.nan)
+        fields["source"] = "abi_l2"
         meta = {
             "source": "goes19_abi_l2",
             "time": cfg["time"],
@@ -160,10 +189,9 @@ def build_l1(cfg, log=print):
                     "no cloud bottom height -> CTH-2 km",
         }
 
-    ext, norm = _profile(cth, cbh, ceh, tau)
-    g = np.where(ice, 0.80, 0.85).astype(np.float32)
-    ssa = np.full_like(tau, 0.999, dtype=np.float32)
-
+    arr = l1_arrays(fields, cfg, log)
+    tau = arr["tau"]; cth = arr["cth"]; cbh = arr["cbh"]; ceh = arr["ceh"]
+    ext = arr["ext"]; clear = arr["clear"].astype(bool)
     cloud_frac = float((tau > 0.05).mean())
     log(f"L1: grid {tau.shape}, cloud fraction {cloud_frac:.3f}, "
         f"tau p50 {np.nanpercentile(tau[tau > 0], 50) if (tau > 0).any() else 0:.2f}")
@@ -171,12 +199,11 @@ def build_l1(cfg, log=print):
     out_npz = data_dir / "l1_field.npz"
     np.savez_compressed(
         out_npz,
-        ext=ext, reff=reff.astype(np.float32), phase=phase_id,
-        ice=ice.astype(np.uint8), g=g, ssa=ssa,
-        tau_col=tau.astype(np.float32), cth=cth.astype(np.float32),
-        cbh=cbh.astype(np.float32), ceh=ceh.astype(np.float32),
-        lat=lat, lon=lon, z=Z, time=str(cfg["time"]),
-        clear=clear.astype(np.uint8), emittance=emis.astype(np.float32),
+        ext=ext, reff=arr["reff"], phase=arr["phase"],
+        ice=arr["ice"], g=arr["g"], ssa=arr["ssa"],
+        tau_col=tau, cth=cth, cbh=cbh, ceh=ceh,
+        lat=arr["lat"], lon=arr["lon"], z=Z, time=str(cfg["time"]),
+        clear=arr["clear"], emittance=arr["emittance"],
     )
     stats = {
         "source": meta["source"],
@@ -188,12 +215,12 @@ def build_l1(cfg, log=print):
         "tau_p95": float(np.nanpercentile(tau[tau > 0], 95)) if (tau > 0).any() else 0.0,
         "cth_p50": float(np.nanpercentile(cth[~clear], 50)) if (~clear).any() else 0.0,
         "cth_p95": float(np.nanpercentile(cth[~clear], 95)) if (~clear).any() else 0.0,
-        "reff_p50": float(np.nanpercentile(reff[~clear], 50)) if (~clear).any() else 0.0,
-        "ice_fraction": float(ice.mean()),
+        "reff_p50": float(np.nanpercentile(arr["reff"][~clear], 50)) if (~clear).any() else 0.0,
+        "ice_fraction": float(arr["ice"].mean()),
         "provenance": meta,
     }
     save_json(Path(cfg["out"]) / "l1_stats.json", stats)
-    _plots(cfg, tau, cth, cbh, ceh, ext, lat, lon, clear)
+    _plots(cfg, tau, cth, cbh, ceh, ext, arr["lat"], arr["lon"], clear)
     log(f"L1: wrote {out_npz}")
     return stats
 

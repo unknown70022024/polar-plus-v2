@@ -20,18 +20,62 @@ from common import ensure_dir, parse_time, read_abi_c02, save_json
 
 WHITE = 1.00
 PSF_SIGMA_PX = 0.6
+PSF_SIGMA_PX_NIGHT = 0.6
 
 
-def instrument(R, white=WHITE, psf=PSF_SIGMA_PX):
-    """Physical reflectance -> sRGB display, one global exposure."""
+def _percentiles(R, valid):
+    v = R[valid]
+    if v.size == 0:
+        return 0.0, 1.0
+    pos = v[np.isfinite(v) & (v > 0)]
+    lo = float(np.percentile(pos, 2)) if pos.size > 10 else 0.0
+    return lo, float(np.percentile(v, 99.5))
+
+
+def instrument(R, white=WHITE, psf=PSF_SIGMA_PX, stretch="reinhard",
+               black=0.0, gamma=2.2, soft=0.03):
+    """Physical reflectance -> display image, one global exposure.
+
+    `stretch` is the detector/display response:
+      * reinhard -- legacy daytime curve, compresses the top end;
+      * asinh    -- what night imagers use: linear near the sky, logarithmic
+                    in the bright clouds, so thin and thick cloud keep
+                    simultaneous contrast;
+      * log      -- log10 quicklook, close to the VIIRS DNB products;
+      * linear   -- plain window stretch.
+    `black`/`white` are reflectance values; if either is None the 0.5/99.5
+    percentiles of the valid field are used (auto exposure).  The L1/L2
+    physics is untouched: this is the only stage that chooses a response.
+    """
     R = np.asarray(R, np.float32)
     valid = np.isfinite(R)
     filled = np.where(valid, R, 0.0)
     if psf and psf > 0:
         filled = gaussian_filter(filled, psf)
-    x = np.clip(filled / white, 0.0, None)
-    x = x / (1.0 + x)                 # Reinhard
-    x = np.power(x, 1.0 / 2.2)        # sRGB-ish
+    if white is None or black is None:
+        b, w = _percentiles(filled, valid)
+        black = b if black is None else black
+        white = w if white is None else white
+    white = max(float(white), float(black) + 1e-6)
+    x = np.clip((filled - float(black)) / (white - float(black)), 0.0, 1.0)
+    if stretch == "reinhard":
+        x = x / (1.0 + x)
+    elif stretch == "asinh":
+        x = np.arcsinh(x / soft) / np.arcsinh(1.0 / soft)
+    elif stretch == "log":
+        # Log-ratio response, the way night imagers show a two-decade
+        # radiance range: black point maps to 0, white point to 1, and the
+        # geometric middle keeps its contrast instead of being crushed.
+        hi = max(float(white), 1e-9)
+        lo = max(float(black), hi * 1e-3, 1e-9)
+        hi = max(hi, lo * 1.001)
+        x = np.clip(np.log10(np.maximum(filled, lo * 0.5) / lo) /
+                    np.log10(hi / lo), 0.0, 1.0)
+    elif stretch == "linear":
+        pass
+    else:
+        raise ValueError(f"unknown stretch {stretch!r}")
+    x = np.power(np.clip(x, 0.0, 1.0), 1.0 / gamma)
     out = np.clip(x * 255.0 + 0.5, 0, 255).astype(np.uint8)
     out[~valid] = 0
     return out
@@ -85,8 +129,21 @@ def run_l3(cfg, log=print):
     dx_km = float(np.abs(lon[-1] - lon[0]) / max(len(lon) - 1, 1) * 111.32 *
                   np.cos(np.radians(np.mean(lat))))
 
-    img = instrument(R)
-    img_obl = instrument(R_obl)
+    stretch = cfg.get("stretch", "reinhard")
+    black = cfg.get("black")
+    white = cfg.get("white")
+    if stretch in ("asinh", "log"):
+        if black is None or white is None:
+            _b, _w = _percentiles(R, np.isfinite(R))
+            black = _b if black is None else black
+            white = _w if white is None else white
+    else:
+        # daytime path keeps the fixed physical exposure
+        black = 0.0 if black is None else black
+        white = WHITE if white is None else white
+    psf = float(cfg.get("psf", PSF_SIGMA_PX))
+    img = instrument(R, white=white, psf=psf, stretch=stretch, black=black)
+    img_obl = instrument(R_obl, white=white, psf=psf, stretch=stretch, black=black)
     abi = None
     if cfg.get("abi_c02") and Path(cfg["abi_c02"]).exists():
         try:
@@ -96,8 +153,10 @@ def run_l3(cfg, log=print):
             abi = None
 
     metrics = {
-        "white_point": WHITE,
-        "psf_sigma_px": PSF_SIGMA_PX,
+        "white_point": (WHITE if white is None else float(white)),
+        "black_point": (0.0 if black is None else float(black)),
+        "stretch": stretch,
+        "psf_sigma_px": psf,
         "grid": list(R.shape),
         "dx_km_approx": dx_km,
         "R_p50": float(np.nanpercentile(R, 50)),
@@ -149,7 +208,12 @@ def _plots(cfg, R, R_obl, abi, img, img_obl, lat, lon, dx_km, metrics):
         im0 = axes[0].imshow(img, origin="upper", extent=extent, cmap="gray",
                              vmin=0, vmax=255, aspect="auto")
         axes[0].set_title("L3 render")
-        im1 = axes[1].imshow(instrument(abi), origin="upper", extent=extent,
+        im1 = axes[1].imshow(instrument(
+                                 abi, white=metrics["white_point"],
+                                 black=metrics["black_point"],
+                                 stretch=metrics["stretch"],
+                                 psf=metrics["psf_sigma_px"]),
+                             origin="upper", extent=extent,
                              cmap="gray", vmin=0, vmax=255, aspect="auto")
         axes[1].set_title("ABI C02 0.5 km reference")
         diff = np.where(np.isfinite(abi), R - abi, np.nan)

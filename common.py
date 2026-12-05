@@ -101,6 +101,52 @@ def solar_geometry(lat, lon, t):
 
 
 # ---------------------------------------------------------------------------
+# lunar geometry (the real night-side illumination)
+# ---------------------------------------------------------------------------
+def sublunar_point(t):
+    """Return (lat_deg, lon_deg, illuminated_fraction) of the sublunar point.
+
+    Uses the same geocentric apparent place + sidereal-time construction as
+    `subsolar_point`, so the Moon and Sun live in one frame.  The Moon is the
+    physical light source for the night side: at 17 UTC on 2026-11-22 it is
+    94.7% illuminated over ~17N, 73E, which is why VIIRS DNB sees the Indian
+    Ocean cloud field at all.
+    """
+    if ephem is None:
+        raise RuntimeError("ephem is required for lunar geometry")
+    moon = ephem.Moon(t)
+    obs = ephem.Observer()
+    obs.lon = "0"
+    obs.lat = "0"
+    obs.date = t
+    gst = float(obs.sidereal_time())
+    lon = np.degrees(float(moon.ra) - gst)
+    lon = (lon + 180.0) % 360.0 - 180.0
+    return float(np.degrees(float(moon.dec))), float(lon), float(moon.moon_phase)
+
+
+def lunar_geometry(lat, lon, t):
+    """Per-pixel moon geometry, in the same frame as `solar_geometry`.
+
+    Returns (mu0, east, north, up, illuminated_fraction) where mu0 is the
+    cosine of the lunar zenith angle.  mu0 <= 0 means the Moon is below the
+    horizon and the pixel receives no direct moonlight.
+    """
+    decl, sub_lon, illum = sublunar_point(t)
+    mu0, east, north, up = solar_geometry_from_subsolar(lat, lon, decl, sub_lon)
+    return mu0, east, north, up, illum
+
+
+def light_geometry(lat, lon, t, mode="sun"):
+    """Dispatch between the actual Sun and the actual Moon."""
+    if mode == "moon":
+        mu0, east, north, up, illum = lunar_geometry(lat, lon, t)
+        return mu0, east, north, up, {"mode": "moon", "illum": illum}
+    mu0, east, north, up = solar_geometry(lat, lon, t)
+    return mu0, east, north, up, {"mode": "sun", "illum": 1.0}
+
+
+# ---------------------------------------------------------------------------
 # GCC v2a
 # ---------------------------------------------------------------------------
 GCC_URL = ("https://satcorps.larc.nasa.gov/prod/GCC-GEO-LEO/v2a/"
@@ -173,6 +219,35 @@ def decode_gcc(raw, scale, fill, lo=None, hi=None):
     return v
 
 
+def read_gcc_window(h, y0, y1, x0, x1, variables=None, stride=1, log=print):
+    """Decode one pixel window from an already-open GCC file.
+
+    This is the tiling primitive: a hemisphere at 3 km is read tile by tile
+    from one open handle, so the HDF5 metadata is parsed once and each tile
+    only touches the chunks it needs.
+    """
+    import time
+
+    if variables is None:
+        variables = list(GCC_SPEC)
+    step = max(1, int(stride))
+    out = {"valid_frac": {}}
+    for name in variables:
+        if name not in h:
+            log(f"  GCC variable missing: {name}")
+            continue
+        d = h[name]
+        scale, fill, lo, hi = GCC_SPEC[name]
+        t0 = time.time()
+        sub = d[0, y0:y1:step, x0:x1:step]
+        out[name] = decode_gcc(sub, scale, fill, lo, hi)
+        frac = float(np.isfinite(out[name]).mean())
+        out["valid_frac"][name] = frac
+        log(f"  GCC {name:24s} {out[name].shape} "
+            f"valid={frac*100:5.1f}% ({time.time()-t0:.1f}s)")
+    return out
+
+
 def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None,
                     stride=1, log=print):
     """Read a lat/lon crop of a local or remote GCC NetCDF4/HDF5 file.
@@ -206,19 +281,8 @@ def read_gcc_region(path, lat0, lat1, lon0, lon1, variables=None,
         }
         log(f"  GCC crop rows {y0}:{y1}:{step} cols {x0}:{x1}:{step} "
             f"({len(out['lat'])}x{len(out['lon'])} px)")
-        for name in variables:
-            if name not in h:
-                log(f"  GCC variable missing: {name}")
-                continue
-            d = h[name]
-            scale, fill, lo, hi = GCC_SPEC[name]
-            t0 = time.time()
-            sub = d[0, y0:y1:step, x0:x1:step]
-            out[name] = decode_gcc(sub, scale, fill, lo, hi)
-            frac = float(np.isfinite(out[name]).mean())
-            out["valid_frac"][name] = frac
-            log(f"  GCC {name:24s} {out[name].shape} "
-                f"valid={frac*100:5.1f}% ({time.time()-t0:.1f}s)")
+        fields = read_gcc_window(h, y0, y1, x0, x1, variables, step, log=log)
+        out.update(fields)
         if owner is not None and getattr(owner, "cache", None) is not None:
             c = owner.cache
             range_stats = {

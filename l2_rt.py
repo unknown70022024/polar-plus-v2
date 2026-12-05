@@ -24,7 +24,7 @@ import numpy as np
 from scipy.ndimage import shift as nd_shift, map_coordinates
 
 from common import (ensure_dir, parse_time, save_json, solar_geometry,
-                   subsolar_point)
+                   subsolar_point, lunar_geometry)
 
 A_SURF = 0.12          # Lambertian surface albedo (ocean + aerosol; no land mask)
 SURF_NOTE = "constant 0.12; no land/sea mask in this demo"
@@ -155,6 +155,7 @@ def run_l2(cfg, log=print):
     lat = l1["lat"]; lon = l1["lon"]
     LON, LAT = np.meshgrid(lon, lat)
     sun_mode = cfg.get("sun_mode", "actual")
+    moon_illum = 1.0
     if sun_mode == "local_noon":
         # Night-as-day test: put every pixel at its own local noon.  The same
         # solar constant and the same L2 operator are used; only the sun
@@ -167,14 +168,23 @@ def run_l2(cfg, log=print):
         east = np.zeros_like(mu0)
         log(f"L2: virtual local-noon sun (decl={decl:.1f} deg; "
             f"night-as-day test)")
+    elif sun_mode == "moon":
+        # The real night-side light source.  Reflectance is normalised by the
+        # lunar cosine, exactly as the daytime operator normalises by the
+        # solar cosine; absolute lunar irradiance is an exposure question (L3).
+        mu0, east, north, _, moon_illum = lunar_geometry(LAT, LON, time)
+        log(f"L2: actual Moon light (illum={moon_illum:.3f})")
     else:
         mu0, east, north, _ = solar_geometry(LAT, LON, time)
-    log(f"L2: sun SZA p50={np.degrees(np.arccos(np.clip(np.nanmedian(mu0),-1,1))):.1f} deg")
+    log(f"L2: {sun_mode} illumination p50 mu0={np.nanmedian(mu0):.3f}")
 
     nadir = _rt(l1, mu0, east, north, 0.0, 0.0, log=log)
     log("L2: nadir done")
-    obl = _rt(l1, mu0, east, north, 45.0, 90.0, log=log)
-    log("L2: oblique 45 deg done")
+    if cfg.get("views", "both") == "nadir":
+        obl = nadir            # tiled night render: nadir view only
+    else:
+        obl = _rt(l1, mu0, east, north, 45.0, 90.0, log=log)
+        log("L2: oblique 45 deg done")
 
     out_npz = data_dir / "l2_radiance.npz"
     np.savez_compressed(
@@ -199,7 +209,9 @@ def run_l2(cfg, log=print):
         "oblique_vza_deg": 45.0,
         "oblique_az_deg": 90.0,
         "sun_mode": sun_mode,
+        "moon_illum": float(moon_illum),
         "sun_note": ("local noon (virtual day-side sun)" if sun_mode == "local_noon"
+                     else "actual Moon (lunar reflectance)" if sun_mode == "moon"
                      else "actual subsolar point"),
     }
     save_json(out / "l2_stats.json", stats)

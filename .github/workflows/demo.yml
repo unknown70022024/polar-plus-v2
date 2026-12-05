@@ -19,17 +19,22 @@ concurrency:
 jobs:
   demo:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
       - name: Install dependencies
         run: pip install -r requirements.txt
+
       - name: Fetch ABI reference inputs
         run: bash scripts/fetch_data.sh data
-      - name: Run L1 -> L2 -> L3 (remote GCC range read)
+
+      - name: Run L1 -> L2 -> L3 (day, remote GCC range read)
         run: |
           python -u run_demo.py \
             --source gcc --gcc "$GCC_URL" \
@@ -38,34 +43,50 @@ jobs:
             --out out \
             --lat0 -5 --lat1 25 --lon0 -65 --lon1 -35 \
             --time 2026-11-22T17:00:21Z
-      - name: Night-hemisphere GCC crop (real night data, day-side radiation)
+
+      - name: Fetch 750 m night inputs (NCOMP + CloudHeight + CloudPhase + DNB)
+        run: bash scripts/fetch_night.sh data
+
+      - name: 750 m night render (VIIRS NCOMP + actual Moon)
         run: |
-          python -u run_demo.py \
-            --source gcc --gcc "$GCC_URL" \
-            --abi-l2-dir data --abi-c02 "" \
-            --out out_night_gcc \
-            --lat0 -90 --lat1 90 --lon0 0 --lon1 180 --stride 3 \
-            --time 2026-11-22T17:00:00Z --sun-mode local_noon
-          python -u run_demo.py \
-            --source gcc --gcc "$GCC_URL" \
-            --abi-l2-dir data --abi-c02 "" \
-            --out out_night_control \
-            --lat0 -90 --lat1 90 --lon0 0 --lon1 180 --stride 3 \
-            --time 2026-11-22T17:00:00Z --sun-mode actual
-          cp out_night_gcc/l3_nadir.png out/night_gcc_dayfill.png
-          cp out_night_gcc/l3_oblique.png out/night_gcc_oblique.png
-          cp out_night_gcc/l2_nadir.png out/night_gcc_l2.png
-          cp out_night_gcc/l1_tau.png out/night_gcc_l1_tau.png
-          cp out_night_gcc/l1_cth.png out/night_gcc_l1_cth.png
-          cp out_night_control/l3_nadir.png out/night_gcc_actual.png
-          cp out_night_gcc/report.md out/night_gcc_report.md
-          rm -rf out_night_gcc out_night_control
+          python -u night_viirs.py \
+            --ncomp data/night/ncomp_1700.nc \
+            --height data/night/CloudHeight_1700.nc \
+            --phase data/night/CloudPhase_1700.nc \
+            --mask data/night/CloudMask_1700.nc \
+            --dnb data/dnb/dnb_1700.h5 --geo data/dnb/geo_1700.h5 \
+            --out out_night_750
+          cp out_night_750/night_viirs_750m.png out/night_viirs_750m.png
+          cp out_night_750/night_750_panels.png out/night_750_panels.png
+          cp out_night_750/night_vs_dnb_preview.png out/night_vs_dnb_preview.png
+          cp out_night_750/night_750_psd.png out/night_750_psd.png
+          cp out_night_750/night_750.json out/night_750.json
+
+      - name: Fetch the full GCC granule (local reads for tiling)
+        run: |
+          curl -L --retry 8 --retry-delay 3 --retry-all-errors \
+            -o data/gcc.nc "$GCC_URL"
+          ls -lh data/gcc.nc
+
+      - name: 3 km tiled night hemisphere (real night GCC field)
+        run: |
+          python -u night_tiles.py \
+            --gcc data/gcc.nc --out out_night3 \
+            --lat0 -90 --lat1 90 --lon0 10 --lon1 190 \
+            --tile 30 --stride 1 --sun-mode local_noon --stretch log
+          cp out_night3/night_hemisphere.png out/night_hemisphere.png
+          cp out_night3/night_hemisphere_3km.png out/night_hemisphere_3km.png
+          cp out_night3/night_tau_3km.png out/night_tau_3km.png
+          cp out_night3/night_cth_3km.png out/night_cth_3km.png
+          cp out_night3/night_tiles.json out/night_tiles.json
+
       - name: Upload outputs
         uses: actions/upload-artifact@v4
         with:
           name: polar-plus-v2-out
           path: out/
           if-no-files-found: error
+
       - name: Publish outputs to demo-output branch
         run: |
           git config user.name "github-actions[bot]"

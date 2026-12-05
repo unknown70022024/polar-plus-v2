@@ -40,14 +40,25 @@ def parse_args():
     p.add_argument("--time", default="2026-11-22T17:00:21Z")
     p.add_argument("--ref-time", default="",
                    help="time for the ABI reference (default: --time)")
-    p.add_argument("--sun-mode", choices=["actual", "local_noon"],
+    p.add_argument("--sun-mode", choices=["actual", "local_noon", "moon"],
                    default="actual",
-                   help="actual sun, or a virtual local-noon sun for the "
-                        "night-as-day test")
+                   help="actual sun, actual Moon (night light), or a virtual "
+                        "local-noon sun for the night-as-day test")
     p.add_argument("--stride", type=int, default=1,
                    help="GCC pixel stride: 1=3 km, 3=9 km (hemisphere demo)")
     p.add_argument("--nxy", type=int, default=1080,
                    help="fallback ABI L2 grid size (GCC uses its own 3 km grid)")
+    p.add_argument("--stretch", choices=["reinhard", "asinh", "log", "linear"],
+                   default="reinhard",
+                   help="L3 display response (night: asinh or log)")
+    p.add_argument("--black", type=float, default=None,
+                   help="L3 black point in reflectance (default: auto for night)")
+    p.add_argument("--white", type=float, default=None,
+                   help="L3 white point in reflectance (default: auto for night)")
+    p.add_argument("--psf", type=float, default=0.6,
+                   help="L3 Gaussian PSF sigma in pixels")
+    p.add_argument("--views", choices=["both", "nadir"], default="both",
+                   help="nadir only saves time/memory for tiled night renders")
     return p.parse_args()
 
 
@@ -94,7 +105,8 @@ def write_report(cfg, l1, l2, l3):
     lines.append("")
     lines.append("## L3 -- instrument and comparison")
     lines.append("")
-    lines.append(f"- white point {l3.get('white_point')}; "
+    lines.append(f"- stretch `{l3.get('stretch')}`; black/white "
+                 f"{l3.get('black_point'):.4f}/{l3.get('white_point'):.4f}; "
                  f"PSF sigma {l3.get('psf_sigma_px')} px; "
                  f"grid dx ~ {l3.get('dx_km_approx', 0):.2f} km")
     if "corr" in l3:
