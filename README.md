@@ -131,7 +131,9 @@ things stacked up:
 
 Fix: exact in-layer attenuation (R max 1.34 -> 0.83 over the whole
 hemisphere), night white point 0.70 -> 0.85, an exponential highlight
-shoulder at 0.92 and a 1.3 midtone lift, so no pixel reaches 255 by clipping.  The 255 fraction is now 0.0 on the test crop
+shoulder at 0.92 and a 1.3 midtone lift, so no pixel reaches 255 by clipping.
+
+![night clipping diagnosis](docs/night_clip_diagnosis.jpg)  The 255 fraction is now 0.0 on the test crop
 (was 8.9%) and the hemisphere image reports `clip_frac` in `night_tiles.json`.
 
 The **grey plates** are a separate, also real effect: GCC's clear/cloud mask is
