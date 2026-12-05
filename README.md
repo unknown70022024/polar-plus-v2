@@ -129,9 +129,9 @@ things stacked up:
 3. **The display white point was 0.70**, below that plateau's reflectance, so
    the whole plateau was clipped to 255.
 
-Fix: exact in-layer attenuation (R max 1.34 -> 0.79), night white point
-0.70 -> 0.85, plus an exponential highlight shoulder at 0.92, so no pixel
-reaches 255 by clipping.  The 255 fraction is now 0.0 on the test crop
+Fix: exact in-layer attenuation (R max 1.34 -> 0.83 over the whole
+hemisphere), night white point 0.70 -> 0.85, an exponential highlight
+shoulder at 0.92 and a 1.3 midtone lift, so no pixel reaches 255 by clipping.  The 255 fraction is now 0.0 on the test crop
 (was 8.9%) and the hemisphere image reports `clip_frac` in `night_tiles.json`.
 
 The **grey plates** are a separate, also real effect: GCC's clear/cloud mask is

@@ -58,10 +58,11 @@ def parse_args():
     p.add_argument("--black", type=float, default=0.02)
     p.add_argument("--shoulder", type=float, default=0.92,
                    help="soft highlight knee in display units; 0 disables")
-    p.add_argument("--a-surf", type=float, default=0.07,
+    p.add_argument("--a-surf", type=float, default=0.08,
                    help="Lambertian surface albedo for the night render "
                         "(daytime gate keeps 0.12)")
-    p.add_argument("--gamma", type=float, default=1.0)
+    p.add_argument("--gamma", type=float, default=1.3,
+                   help="midtone lift for the 8-bit log response")
     p.add_argument("--psf", type=float, default=0.6)
     p.add_argument("--no-night-mask", action="store_true",
                    help="render the full rectangle, including the day side")
