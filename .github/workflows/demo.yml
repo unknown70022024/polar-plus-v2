@@ -84,6 +84,19 @@ jobs:
           cp out_night3/night_cth_3km.png out/night_cth_3km.png
           cp out_night3/night_tiles.json out/night_tiles.json
 
+      - name: 3 km hemisphere by the actual Moon (physical control)
+        run: |
+          python -u night_tiles.py \
+            --gcc data/gcc.nc --out out_night3m \
+            --lat0 -90 --lat1 90 --lon0 10 --lon1 180 \
+            --tile 30 --stride 1 --sun-mode moon --geo-shade 0.8 \
+            --despeckle 3 --smooth 0.7 --surf-gain 0.6 --surf-smooth 2.5 \
+            --halo 20 --stretch loglinear --white 0.97 --black 0.006 \
+            --knee 0.35 --knee-frac 0.55
+          cp out_night3m/night_hemisphere.png out/night_hemisphere_moon.png
+          cp out_night3m/night_hemisphere_3km.png out/night_hemisphere_3km_moon.png
+          cp out_night3m/night_tiles.json out/night_tiles_moon.json
+
       - name: Upload outputs
         uses: actions/upload-artifact@v4
         with:
