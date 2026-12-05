@@ -55,17 +55,25 @@ def parse_args():
     p.add_argument("--res", type=float, default=0.0075, help="degrees per pixel")
     p.add_argument("--tile-px", type=int, default=1200)
     p.add_argument("--time", default="2026-11-22T17:00:53Z")
-    p.add_argument("--stretch", choices=["log", "asinh", "linear"],
-                   default="log")
+    p.add_argument("--stretch",
+                   choices=["log", "loglinear", "asinh", "linear", "reinhard"],
+                   default="loglinear")
     p.add_argument("--psf", type=float, default=1.0)
     p.add_argument("--black", type=float, default=0.02,
                    help="display black point in reflectance (fixed exposure)")
-    p.add_argument("--white", type=float, default=0.70,
+    p.add_argument("--white", type=float, default=0.95,
                    help="display white point in reflectance (fixed exposure)")
+    p.add_argument("--knee", type=float, default=0.35,
+                   help="loglinear: reflectance where the log part hands over "
+                        "to the linear part")
+    p.add_argument("--knee-frac", type=float, default=0.55,
+                   help="loglinear: fraction of the display range below the knee")
+    p.add_argument("--shoulder", type=float, default=0.0,
+                   help="soft highlight knee in display units; 0 disables")
     p.add_argument("--smooth", type=float, default=0.8,
                    help="Gaussian sigma in pixels applied to the retrieved COD "
                         "(retrieval noise control; 0 disables)")
-    p.add_argument("--gamma", type=float, default=1.2)
+    p.add_argument("--gamma", type=float, default=1.0)
     p.add_argument("--no-compare", action="store_true")
     return p.parse_args()
 
@@ -208,7 +216,9 @@ def main():
           f"R p50/p95={np.nanpercentile(R,50):.3f}/{np.nanpercentile(R,95):.3f}")
 
     img = instrument(R, black=args.black, white=args.white,
-                     stretch=args.stretch, psf=args.psf, gamma=args.gamma)
+                     stretch=args.stretch, psf=args.psf, gamma=args.gamma,
+                     knee=args.knee, knee_frac=args.knee_frac,
+                     shoulder=args.shoulder if args.shoulder > 0 else None)
     Image.fromarray(img).save(out / "night_viirs_750m.png", optimize=True)
     w = 2000
     prev = Image.fromarray(img).resize(
@@ -221,6 +231,8 @@ def main():
         "stretch": args.stretch, "psf_px": args.psf,
         "smooth_px": args.smooth, "gamma": args.gamma,
         "black": args.black, "white": args.white,
+        "knee": args.knee, "knee_frac": args.knee_frac,
+        "img_max": int(img.max()), "frac_255": float((img == 255).mean()),
         "R_p50": float(np.nanpercentile(R, 50)),
         "R_p95": float(np.nanpercentile(R, 95)),
         "cloud_fraction": float(np.nanmean(TAU > 0.05)),

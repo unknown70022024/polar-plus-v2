@@ -72,8 +72,10 @@ jobs:
         run: |
           python -u night_tiles.py \
             --gcc data/gcc.nc --out out_night3 \
-            --lat0 -90 --lat1 90 --lon0 10 --lon1 190 \
-            --tile 30 --stride 1 --sun-mode local_noon --stretch log
+            --lat0 -90 --lat1 90 --lon0 10 --lon1 180 \
+            --tile 30 --stride 1 --sun-mode local_noon \
+            --stretch loglinear --white 0.95 --black 0.02 \
+            --knee 0.35 --knee-frac 0.55
           cp out_night3/night_hemisphere.png out/night_hemisphere.png
           cp out_night3/night_hemisphere_3km.png out/night_hemisphere_3km.png
           cp out_night3/night_tau_3km.png out/night_tau_3km.png

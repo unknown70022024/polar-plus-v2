@@ -52,11 +52,17 @@ def parse_args():
     p.add_argument("--stride", type=int, default=1)
     p.add_argument("--sun-mode", choices=["local_noon", "moon", "actual"],
                    default="local_noon")
-    p.add_argument("--stretch", choices=["asinh", "log", "linear", "reinhard"],
-                   default="asinh")
-    p.add_argument("--white", type=float, default=0.85)
+    p.add_argument("--stretch",
+                   choices=["asinh", "log", "loglinear", "linear", "reinhard"],
+                   default="loglinear")
+    p.add_argument("--white", type=float, default=0.95)
     p.add_argument("--black", type=float, default=0.02)
-    p.add_argument("--shoulder", type=float, default=0.92,
+    p.add_argument("--knee", type=float, default=0.35,
+                   help="loglinear: reflectance where the log part hands over "
+                        "to the linear part")
+    p.add_argument("--knee-frac", type=float, default=0.55,
+                   help="loglinear: fraction of the display range below the knee")
+    p.add_argument("--shoulder", type=float, default=0.0,
                    help="soft highlight knee in display units; 0 disables")
     p.add_argument("--a-surf", type=float, default=0.08,
                    help="Lambertian surface albedo for the night render "
@@ -172,6 +178,7 @@ def main():
         img = instrument(R, white=args.white, black=args.black,
                          stretch=args.stretch, psf=args.psf,
                          gamma=args.gamma,
+                         knee=args.knee, knee_frac=args.knee_frac,
                          shoulder=args.shoulder if args.shoulder > 0 else None)
 
         # The night mask uses the real Sun, not the rendering light.
@@ -207,6 +214,7 @@ def main():
             "px_km": px_km, "tiles": n_tiles, "tile_deg": args.tile,
             "stretch": args.stretch, "black": args.black, "white": args.white,
             "shoulder": args.shoulder, "a_surf": args.a_surf,
+            "knee": args.knee, "knee_frac": args.knee_frac,
             "gamma": args.gamma, "psf": args.psf,
             "R_p50": float(np.nanpercentile(R[valid], 50)),
             "R_p95": float(np.nanpercentile(R[valid], 95)),

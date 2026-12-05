@@ -80,13 +80,20 @@ listed in the report.
 ## What L3 does
 
 A Gaussian PSF, one global exposure, and a selectable display response:
-`reinhard` for the daytime comparison, and `asinh`/`log` for the night side.
-The log response is a log-ratio between a low and a high reflectance
+`reinhard` for the daytime comparison, and `log`/`loglinear` for the night
+side. The log response is a log-ratio between a low and a high reflectance
 percentile, which is how night imagers show a two-decade radiance range; the
 old log1p curve mapped the whole cloud deck into the top two display levels
 and hid exactly the texture this demo is judged on. The same transform is
 applied to the L2 render and to the reference. Metrics: Pearson r, RMSE,
 bias, scale-resolved high-pass correlation and a radial power spectrum.
+
+`loglinear` is the response the night products now use. A pure log curve spends
+almost all of its 256 codes on the two decades below `R=0.2` and leaves only a
+handful above `R=0.6`, where a saturated cloud deck lives; below `--knee` the
+curve stays log, above it the response is linear in reflectance up to `--white`
+(`--knee-frac` sets how much of the display range the log part gets). That is
+what turns the thick-cloud plateau back into a gradient.
 
 ## Night side
 
@@ -103,7 +110,7 @@ The night side has two paths, both driven by real observations:
    Day/Night Band under moonlight at 750 m; CloudHeight supplies CTH,
    CloudPhase/CloudTopTemp the phase, CloudMask the clear/cloud decision.  L1
    is built at 750 m, L2 is lit by the **actual Moon** (ephemeris geometry,
-   94.7% illuminated at this overpass), and L3 uses the log response.  The
+   94.7% illuminated at this overpass), and L3 uses the loglinear response.  The
    control is the DNB radiance from the same 6-minute overpass, divided by the
    lunar cosine so the comparison is about cloud structure, not exposure.
 
@@ -135,6 +142,25 @@ shoulder at 0.92 and a 1.3 midtone lift, so no pixel reaches 255 by clipping.
 
 ![night clipping diagnosis](docs/night_clip_diagnosis.jpg)  The 255 fraction is now 0.0 on the test crop
 (was 8.9%) and the hemisphere image reports `clip_frac` in `night_tiles.json`.
+
+### Why that still looked like the same image
+
+Getting the pixels off 255 is necessary but not sufficient: on the 3 km
+hemisphere the fix moved only the top ~4.6% of pixels, by ~20 codes, and the
+flat white sheet stayed flat.  The plateau is *inside* the log curve's
+compressed top -- every `R` from 0.65 to 0.79 lands between code 240 and 246 --
+so a plateau at `R~0.72` keeps six codes of separation no matter where the
+white point is placed, and the eye reads it as one white sheet.  Moving the
+white point from 0.70 to 0.85 simply moved 255 to 249.
+
+The `loglinear` response fixes that by spending the top 45% of the display
+range linearly on `R` in `0.35..0.95`: the saturated plateau now spans ~90
+codes instead of six, so the cloud deck shows its internal gradient.  Measured
+over the whole hemisphere, the top decile spans 67 display codes (was 30, and
+the top 4.6% of them were pinned at 255), the maximum is 237 instead of 255,
+and `clip_frac` is 0.0.
+
+![night tone response](docs/night_tone_fix.jpg)
 
 The **grey plates** are a separate, also real effect: GCC's clear/cloud mask is
 produced on 4x4 pixel blocks and the night COD LUT is coarse, so clear sky and
@@ -189,7 +215,7 @@ branch for easy viewing.
 | `out/l3_compare_abi.png` | L3 vs ABI C02 vs difference |
 | `out/l3_psd.png` | radial power spectrum |
 | `out/l3_anaglyph.png` | red/cyan parallax anaglyph |
-| `out/night_hemisphere.png` | 3 km tiled night hemisphere (GCC, log response) |
+| `out/night_hemisphere.png` | 3 km tiled night hemisphere (GCC, loglinear response) |
 | `out/night_viirs_750m.png` | 750 m night cloud image (NCOMP + Moon) |
 | `out/night_750_panels.png` | NCOMP COD / CTH / our render / DNB |
 | `out/night_vs_dnb_preview.png` | our 750 m render next to the DNB |

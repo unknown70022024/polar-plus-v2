@@ -33,7 +33,8 @@ def _percentiles(R, valid):
 
 
 def instrument(R, white=WHITE, psf=PSF_SIGMA_PX, stretch="reinhard",
-               black=0.0, gamma=2.2, soft=0.03, shoulder=None):
+               black=0.0, gamma=2.2, soft=0.03, shoulder=None,
+               knee=None, knee_frac=0.55):
     """Physical reflectance -> display image, one global exposure.
 
     `stretch` is the detector/display response:
@@ -42,6 +43,9 @@ def instrument(R, white=WHITE, psf=PSF_SIGMA_PX, stretch="reinhard",
                     in the bright clouds, so thin and thick cloud keep
                     simultaneous contrast;
       * log      -- log10 quicklook, close to the VIIRS DNB products;
+      * loglinear-- log below `knee`, linear above it: keeps the thin-cloud
+                    decades and the saturated thick-cloud range at the same
+                    time (see the branch comment);
       * linear   -- plain window stretch.
     `black`/`white` are reflectance values; if either is None the 0.5/99.5
     percentiles of the valid field are used (auto exposure).  `shoulder` is
@@ -75,6 +79,28 @@ def instrument(R, white=WHITE, psf=PSF_SIGMA_PX, stretch="reinhard",
         hi = max(hi, lo * 1.001)
         x = np.clip(np.log10(np.maximum(filled, lo * 0.5) / lo) /
                     np.log10(hi / lo), 0.0, 1.0)
+    elif stretch == "loglinear":
+        # Hybrid response for a cloud field whose bright end is physically
+        # saturated.  Single scattering makes cloud reflectance collapse onto
+        # R_inf once tau is past ~5, so a pure log curve has two decades of
+        # thin-cloud contrast but only a handful of display codes left above
+        # R ~ 0.6 -- a thick cloud deck turns into a flat white sheet no
+        # matter where the white point sits.  Below `knee` the response stays
+        # log (thin cloud, twilight, surface); above it the response is
+        # LINEAR in reflectance up to `white`, so the saturated range keeps
+        # its full dynamic range instead of being crushed into the top few
+        # codes.  `knee_frac` is the fraction of the display range spent on
+        # the log part.
+        hi = max(float(white), 1e-6)
+        lo = max(float(black), hi * 1e-3, 1e-9)
+        kn = float(knee) if knee is not None else 0.35 * hi
+        kn = float(np.clip(kn, lo * 2.0, hi * 0.999))
+        f = float(np.clip(knee_frac, 0.05, 0.95))
+        lk = np.log10(kn / lo)
+        x = np.where(filled < kn,
+                     f * np.log10(np.maximum(filled, lo * 0.5) / lo) / lk,
+                     f + (1.0 - f) * np.clip((filled - kn) / (hi - kn), 0.0, 1.0))
+        x = np.clip(x, 0.0, 1.0)
     elif stretch == "linear":
         pass
     else:
