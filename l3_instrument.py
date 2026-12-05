@@ -33,7 +33,7 @@ def _percentiles(R, valid):
 
 
 def instrument(R, white=WHITE, psf=PSF_SIGMA_PX, stretch="reinhard",
-               black=0.0, gamma=2.2, soft=0.03):
+               black=0.0, gamma=2.2, soft=0.03, shoulder=None):
     """Physical reflectance -> display image, one global exposure.
 
     `stretch` is the detector/display response:
@@ -44,8 +44,12 @@ def instrument(R, white=WHITE, psf=PSF_SIGMA_PX, stretch="reinhard",
       * log      -- log10 quicklook, close to the VIIRS DNB products;
       * linear   -- plain window stretch.
     `black`/`white` are reflectance values; if either is None the 0.5/99.5
-    percentiles of the valid field are used (auto exposure).  The L1/L2
-    physics is untouched: this is the only stage that chooses a response.
+    percentiles of the valid field are used (auto exposure).  `shoulder` is
+    an optional soft knee in display units (0-1): above it the curve rolls
+    off exponentially instead of hitting 255, so a bright cloud core keeps a
+    few codes of separation instead of becoming a flat white plateau.  The
+    L1/L2 physics is untouched: this is the only stage that chooses a
+    response.
     """
     R = np.asarray(R, np.float32)
     valid = np.isfinite(R)
@@ -75,6 +79,11 @@ def instrument(R, white=WHITE, psf=PSF_SIGMA_PX, stretch="reinhard",
         pass
     else:
         raise ValueError(f"unknown stretch {stretch!r}")
+    if shoulder is not None:
+        k = float(shoulder)
+        if 0.0 < k < 1.0:
+            over = x > k
+            x = np.where(over, k + (1.0 - k) * (1.0 - np.exp(-(x - k) / (1.0 - k))), x)
     x = np.power(np.clip(x, 0.0, 1.0), 1.0 / gamma)
     out = np.clip(x * 255.0 + 0.5, 0, 255).astype(np.uint8)
     out[~valid] = 0
@@ -142,8 +151,12 @@ def run_l3(cfg, log=print):
         black = 0.0 if black is None else black
         white = WHITE if white is None else white
     psf = float(cfg.get("psf", PSF_SIGMA_PX))
-    img = instrument(R, white=white, psf=psf, stretch=stretch, black=black)
-    img_obl = instrument(R_obl, white=white, psf=psf, stretch=stretch, black=black)
+    shoulder = cfg.get("shoulder")
+    shoulder = None if shoulder is None else float(shoulder)
+    img = instrument(R, white=white, psf=psf, stretch=stretch, black=black,
+                     shoulder=shoulder)
+    img_obl = instrument(R_obl, white=white, psf=psf, stretch=stretch,
+                         black=black, shoulder=shoulder)
     abi = None
     if cfg.get("abi_c02") and Path(cfg["abi_c02"]).exists():
         try:
@@ -156,6 +169,7 @@ def run_l3(cfg, log=print):
         "white_point": (WHITE if white is None else float(white)),
         "black_point": (0.0 if black is None else float(black)),
         "stretch": stretch,
+        "shoulder": shoulder,
         "psf_sigma_px": psf,
         "grid": list(R.shape),
         "dx_km_approx": dx_km,

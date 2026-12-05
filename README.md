@@ -61,11 +61,17 @@ report the per-variable read time; typical volume is tens of MB, not 1.4 GB.
 - a 3-D sun-shadow approximation: the optical depth above a layer is shifted
   horizontally along the solar azimuth by the layer's height above the shadow
   receiver;
-- a direct-beam diffuse term `R_col = tau'/(mu0+tau')`, `tau'=(1-g)tau`, for
-  the multiple scattering a single-scattering calculation misses (the old
-  `tau/(1+tau)` form is the diffuse-incidence albedo and suppressed thin
-  cloud, turning night images into a hard cloud mask);
-- a Lambertian surface (constant 0.12 in this demo).
+- a diffuse term `R_col = tau'/(1+tau')`, `tau'=(1-g)tau`, for the multiple
+  scattering a single-scattering calculation misses;
+- the single-scattering source is integrated **inside** each 0.5 km layer
+  (`(1-exp(-dtau*K))/K`, `K=1/mu0+1/mu_view`), not applied as a thin shell.
+  A geometrically thin cloud can hold its whole optical depth in one layer;
+  the thin-shell form then added `~tau*P4/4pi` with no self-attenuation and
+  produced reflectance above 1.0 (dead-white cloud cores).  With the exact
+  layer integral the scene stays at `R<=1`, and the output is clipped at the
+  physical ceiling of 1.0;
+- a Lambertian surface, constant 0.12 for the daytime gate and 0.07 for the
+  night renderer (no land/sea/snow mask either way).
 
 It is **not** a full 3-D multiple-scattering solver. Gas absorption,
 polarisation, spherical geometry and a land/sea albedo map are out of scope and
@@ -104,6 +110,35 @@ The night side has two paths, both driven by real observations:
 The night field is real either way: the GCC COD/CTH/reff/phase or the NCOMP
 COD/reff/CTH/phase.  Nothing is synthesised; the only model is the vertical
 arrangement inside a column and the radiative operator.
+
+### Why the 3 km image clipped to white
+
+The first 3 km hemisphere had 4.6% of its pixels at exactly 255.  It was not a
+mask fill: every one of those pixels had a valid GCC optical depth.  Three
+things stacked up:
+
+1. **L2 overestimated thick cloud.**  The single-scattering sum treated each
+   0.5 km layer as infinitesimally thin.  Night GCC columns are geometrically
+   thin but optically thick (median cloud thickness ~1.3 km for `tau` at the
+   LUT ceiling), so one layer carried `tau` without attenuating itself;
+   reflectance reached 1.34, i.e. above unity.
+2. **The night COD product saturates.**  GCC's night LUT piles ~7-10% of the
+   cloud pixels on exactly `tau=32` (the water-cloud top bin), and ~2.5% on
+   `tau=8`.  All the `tau=32` pixels have the same reflectance, so the bright
+   cloud cores are a flat plateau instead of a gradient.
+3. **The display white point was 0.70**, below that plateau's reflectance, so
+   the whole plateau was clipped to 255.
+
+Fix: exact in-layer attenuation (R max 1.34 -> 0.79), night white point
+0.70 -> 0.85, plus an exponential highlight shoulder at 0.92, so no pixel
+reaches 255 by clipping.  The 255 fraction is now 0.0 on the test crop
+(was 8.9%) and the hemisphere image reports `clip_frac` in `night_tiles.json`.
+
+The **grey plates** are a separate, also real effect: GCC's clear/cloud mask is
+produced on 4x4 pixel blocks and the night COD LUT is coarse, so clear sky and
+thin cloud alternate in 12 km blocks.  Clear pixels were being drawn with the
+daytime 0.12 surface albedo, which reads as flat grey cloud; the night renderer
+now uses 0.07 and they fall to near-black.
 
 ## Demo scene
 
@@ -168,7 +203,12 @@ branch for easy viewing.
   needs the 750 m NCOMP path, which only exists along VIIRS night overpasses
   (it is a swath product, not a global grid).
 - L2 is single scattering + two-stream diffuse; no full multiple scattering.
-- Surface albedo is a constant 0.12; there is no land/sea mask.
+- Surface albedo is a constant (0.12 day, 0.07 night); there is no
+  land/sea/snow mask, so a snow-covered surface is drawn as dark as ocean.
+- The night COD LUT saturates at `tau=32` for water cloud and `tau=150` in the
+  daytime product, and the clear/cloud mask is computed on 4x4 pixel blocks.
+  Flat bright cores and 12 km mask blocks are data properties, not rendering
+  artefacts; the renderer no longer turns them into clipped white.
 - NCOMP is a retrieval, so it has its own noise and clear/cloud decision; the
   750 m image is smoother than the raw DNB but keeps real 750 m structure.
 - The 750 m render uses a nadir view; DNB at the swath edge is off-nadir, so

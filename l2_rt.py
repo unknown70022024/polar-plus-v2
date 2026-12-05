@@ -58,8 +58,15 @@ def _phase_hg(cos_theta, g):
     return ((1.0 - g * g) / denom ** 1.5).astype(np.float32)
 
 
-def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print):
-    """Run the single-scattering + two-stream operator for one view."""
+def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print, a_surf=None):
+    """Run the single-scattering + two-stream operator for one view.
+
+    `a_surf` overrides the Lambertian surface albedo for this call.  The night
+    renderer uses a lower value than the daytime gate: with one constant
+    albedo and no land/sea/snow mask, the 0.12 daytime value turns every clear
+    pixel into a flat grey plate that reads as cloud.  The surface model stays
+    the stated constant-albedo simplification.
+    """
     ext = l1["ext"].astype(np.float32)       # (nz, ny, nx), 1/km
     tau_col = l1["tau_col"].astype(np.float32)
     g = l1["g"].astype(np.float32)
@@ -123,14 +130,25 @@ def _rt(l1, mu0, east, north, vza_deg, view_az_deg, log=print):
         # scattering angle at the layer (sun and view directions)
         cos_theta = -(east * view_east + north * view_north + mu0 * view_up)
         P4 = _phase_hg(cos_theta, g)
-        R_single += (ssa * P4 / (4.0 * mu_view)) * np.exp(-tau_sun - tau_view) * (dtau / mu_view)
+        # Integrate the extinction *inside* the layer instead of treating it
+        # as infinitesimally thin.  A geometrically thin cloud can hold its
+        # whole optical depth in one 0.5 km layer; the thin-shell form then
+        # adds ~tau*P4/4pi without any self-attenuation and produces
+        # reflectance > 1 (dead-white cloud cores).
+        K = 1.0 / mu_safe + 1.0 / mu_view
+        layer = -np.expm1(-dtau * K) / K
+        R_single += (ssa * P4 / (4.0 * mu_view)) * np.exp(-tau_sun - tau_view) * (layer / mu_view)
         tau_above += dtau
 
     tau_eff = (1.0 - g) * tau_col
     R_col = tau_eff / (1.0 + tau_eff)
     R_diffuse = CLOUD_ALBEDO_GAIN * R_col * (1.0 - np.exp(-tau_col / mu_safe)) * (0.55 + 0.45 * shadow)
-    R_surf = A_SURF * np.exp(-tau_col * (1.0 / mu_safe + 1.0 / mu_view)) * mu0
-    R = np.clip(R_single + R_diffuse + R_surf, 0.0, 2.0)
+    if a_surf is None:
+        a_surf = A_SURF
+    R_surf = float(a_surf) * np.exp(-tau_col * (1.0 / mu_safe + 1.0 / mu_view)) * mu0
+    # 1.0 is the physical ceiling for a non-glinting Lambertian scene; the old
+    # 2.0 clamp only existed because the thin-shell term could reach it.
+    R = np.clip(R_single + R_diffuse + R_surf, 0.0, 1.0)
     R[night] = 0.0
     T_view = np.exp(-tau_col / mu_view)
     return {
@@ -178,12 +196,13 @@ def run_l2(cfg, log=print):
         mu0, east, north, _ = solar_geometry(LAT, LON, time)
     log(f"L2: {sun_mode} illumination p50 mu0={np.nanmedian(mu0):.3f}")
 
-    nadir = _rt(l1, mu0, east, north, 0.0, 0.0, log=log)
+    a_surf = float(cfg.get("a_surf", A_SURF))
+    nadir = _rt(l1, mu0, east, north, 0.0, 0.0, log=log, a_surf=a_surf)
     log("L2: nadir done")
     if cfg.get("views", "both") == "nadir":
         obl = nadir            # tiled night render: nadir view only
     else:
-        obl = _rt(l1, mu0, east, north, 45.0, 90.0, log=log)
+        obl = _rt(l1, mu0, east, north, 45.0, 90.0, log=log, a_surf=a_surf)
         log("L2: oblique 45 deg done")
 
     out_npz = data_dir / "l2_radiance.npz"
@@ -202,7 +221,7 @@ def run_l2(cfg, log=print):
                                 max(np.nanmean(nadir["R"]), 1e-6)),
         "R_diffuse_share": float(np.nanmean(nadir["R_diffuse"]) /
                                  max(np.nanmean(nadir["R"]), 1e-6)),
-        "surface_albedo": A_SURF,
+        "surface_albedo": a_surf,
         "surface_note": SURF_NOTE,
         "single_scattering": "3-D HG, 3-D sun-shadow shift",
         "multiple_scattering": "two-stream R_col=tau'/(1+tau'), tau'=(1-g)tau",

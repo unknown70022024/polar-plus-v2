@@ -45,7 +45,7 @@ def parse_args():
     p.add_argument("--lat0", type=float, default=-90.0)
     p.add_argument("--lat1", type=float, default=90.0)
     p.add_argument("--lon0", type=float, default=10.0)
-    p.add_argument("--lon1", type=float, default=190.0)
+    p.add_argument("--lon1", type=float, default=180.0)
     p.add_argument("--time", default="2026-11-22T17:00:00Z")
     p.add_argument("--tile", type=float, default=30.0,
                    help="tile size in degrees (30 -> 1080 px at 3 km)")
@@ -54,8 +54,13 @@ def parse_args():
                    default="local_noon")
     p.add_argument("--stretch", choices=["asinh", "log", "linear", "reinhard"],
                    default="asinh")
-    p.add_argument("--white", type=float, default=0.70)
+    p.add_argument("--white", type=float, default=0.85)
     p.add_argument("--black", type=float, default=0.02)
+    p.add_argument("--shoulder", type=float, default=0.92,
+                   help="soft highlight knee in display units; 0 disables")
+    p.add_argument("--a-surf", type=float, default=0.07,
+                   help="Lambertian surface albedo for the night render "
+                        "(daytime gate keeps 0.12)")
     p.add_argument("--gamma", type=float, default=1.0)
     p.add_argument("--psf", type=float, default=0.6)
     p.add_argument("--no-night-mask", action="store_true",
@@ -138,7 +143,8 @@ def main():
                 l1 = {"ext": arr["ext"], "tau_col": arr["tau"], "g": arr["g"],
                       "ssa": arr["ssa"], "z": Z, "ceh": arr["ceh"],
                       "cth": arr["cth"], "lat": arr["lat"], "lon": arr["lon"]}
-                rt = _rt(l1, mu0, east, north, 0.0, 0.0, log=lambda *a: None)
+                rt = _rt(l1, mu0, east, north, 0.0, 0.0, log=lambda *a: None,
+                         a_surf=args.a_surf)
                 iy = yy - y0; ix = xx - x0
                 ty = len(range(yy, yb, stride)); tx = len(range(xx, xb, stride))
                 R[iy:iy + ty, ix:ix + tx] = rt["R"]
@@ -162,14 +168,10 @@ def main():
               f"R p50/p95={np.nanpercentile(R[valid],50):.3f}/"
               f"{np.nanpercentile(R[valid],95):.3f}")
 
-        if args.stretch == "log":
-            img = instrument(R, white=args.white, black=args.black,
-                             stretch=args.stretch, psf=args.psf,
-                             gamma=args.gamma)
-        else:
-            img = instrument(R, white=args.white, black=args.black,
-                             stretch=args.stretch, psf=args.psf,
-                             gamma=args.gamma)
+        img = instrument(R, white=args.white, black=args.black,
+                         stretch=args.stretch, psf=args.psf,
+                         gamma=args.gamma,
+                         shoulder=args.shoulder if args.shoulder > 0 else None)
 
         # The night mask uses the real Sun, not the rendering light.
         LON, LAT = np.meshgrid(lon, lat)
@@ -203,9 +205,12 @@ def main():
             "grid": [int(ny), int(nx)], "stride": stride,
             "px_km": px_km, "tiles": n_tiles, "tile_deg": args.tile,
             "stretch": args.stretch, "black": args.black, "white": args.white,
+            "shoulder": args.shoulder, "a_surf": args.a_surf,
             "gamma": args.gamma, "psf": args.psf,
             "R_p50": float(np.nanpercentile(R[valid], 50)),
             "R_p95": float(np.nanpercentile(R[valid], 95)),
+            "R_max": float(np.nanmax(R[valid])),
+            "clip_frac": float((img == 255).mean()),
             "cloud_fraction": float(np.nanmean(TAU > 0.05)),
             "night_fraction": float(np.mean(mu_sun < 0)),
             "gcc": str(args.gcc),
