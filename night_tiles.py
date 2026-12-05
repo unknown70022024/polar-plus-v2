@@ -64,9 +64,12 @@ def parse_args():
                    help="loglinear: fraction of the display range below the knee")
     p.add_argument("--shoulder", type=float, default=0.0,
                    help="soft highlight knee in display units; 0 disables")
-    p.add_argument("--a-surf", type=float, default=0.08,
+    p.add_argument("--a-surf", type=float, default=0.03,
                    help="Lambertian surface albedo for the night render "
-                        "(daytime gate keeps 0.12)")
+                        "(daytime gate keeps 0.12).  Kept dark because the "
+                        "night hemisphere has no land/sea/snow mask: at 0.08 "
+                        "a clear pixel reflects as much as thin cloud and the "
+                        "whole scene reads grey.")
     p.add_argument("--gamma", type=float, default=1.3,
                    help="midtone lift for the 8-bit log response")
     p.add_argument("--psf", type=float, default=0.6)

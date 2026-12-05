@@ -70,7 +70,7 @@ report the per-variable read time; typical volume is tens of MB, not 1.4 GB.
   produced reflectance above 1.0 (dead-white cloud cores).  With the exact
   layer integral the scene stays at `R<=1`, and the output is clipped at the
   physical ceiling of 1.0;
-- a Lambertian surface, constant 0.12 for the daytime gate and 0.07 for the
+- a Lambertian surface, constant 0.12 for the daytime gate and 0.03 for the
   night renderer (no land/sea/snow mask either way).
 
 It is **not** a full 3-D multiple-scattering solver. Gas absorption,
@@ -162,11 +162,37 @@ and `clip_frac` is 0.0.
 
 ![night tone response](docs/night_tone_fix.jpg)
 
+### What the remaining flat patches are (it is a fill, but not in our parser)
+
+A flat patch that looks like "out of range -> filled with white" is exactly what
+it looks like, and the fill is real, but it happens inside the GCC product, not
+in `decode_gcc`.  Reading the raw granule over China (73-136 E, 18-53 N,
+1260x2268 px):
+
+| raw `cloud_optical_depth` | share | what it is |
+|---|---|---|
+| 65535 (`_FillValue`) | 41.4% | no retrieval; identical mask in `cloud_top_height` (100% overlap) |
+| 3200 -> `tau=32.00` | 4.81% | the night LUT **top bin** -- every one of these pixels is exactly 32.00 |
+| 800 -> `tau=8.00` | 4.49% | the next LUT bin |
+
+`_FillValue` is 65535, `valid_range` is `[1, 15000]`, so 32.00 is not a fill
+code -- it is the top of a coarse look-up table.  But because every one of those
+pixels carries the same optical depth, they all get the same reflectance
+(`R = 0.704 +- 0.001`) and therefore a **single display code (218)**.  No tone
+curve can put texture into a value that does not vary.  Those patches are
+5.5% of the hemisphere (`tau >= 31.9`), and they are the "white blobs".
+
+The grey plates are the other half of the same story: the 41.4% fill pixels
+become `tau=0`, are shaded with the surface albedo, and 0.08 of a local-noon
+sun is as bright as thin cloud -- hence grey.  0.03 puts them at black.
+
+![China diagnosis](docs/night_china_diagnosis.jpg)
+
 The **grey plates** are a separate, also real effect: GCC's clear/cloud mask is
 produced on 4x4 pixel blocks and the night COD LUT is coarse, so clear sky and
 thin cloud alternate in 12 km blocks.  Clear pixels were being drawn with the
 daytime 0.12 surface albedo, which reads as flat grey cloud; the night renderer
-now uses 0.07 and they fall to near-black.
+now uses 0.03 and they fall to near-black.
 
 ## Demo scene
 
@@ -231,7 +257,7 @@ branch for easy viewing.
   needs the 750 m NCOMP path, which only exists along VIIRS night overpasses
   (it is a swath product, not a global grid).
 - L2 is single scattering + two-stream diffuse; no full multiple scattering.
-- Surface albedo is a constant (0.12 day, 0.07 night); there is no
+- Surface albedo is a constant (0.12 day, 0.03 night); there is no
   land/sea/snow mask, so a snow-covered surface is drawn as dark as ocean.
 - The night COD LUT saturates at `tau=32` for water cloud and `tau=150` in the
   daytime product, and the clear/cloud mask is computed on 4x4 pixel blocks.
