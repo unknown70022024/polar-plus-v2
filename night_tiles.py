@@ -54,9 +54,9 @@ def parse_args():
                    default="local_noon")
     p.add_argument("--stretch", choices=["asinh", "log", "linear", "reinhard"],
                    default="asinh")
-    p.add_argument("--white", type=float, default=0.90)
-    p.add_argument("--black", type=float, default=0.0)
-    p.add_argument("--gamma", type=float, default=1.8)
+    p.add_argument("--white", type=float, default=0.70)
+    p.add_argument("--black", type=float, default=0.02)
+    p.add_argument("--gamma", type=float, default=1.0)
     p.add_argument("--psf", type=float, default=0.6)
     p.add_argument("--no-night-mask", action="store_true",
                    help="render the full rectangle, including the day side")
@@ -163,7 +163,7 @@ def main():
               f"{np.nanpercentile(R[valid],95):.3f}")
 
         if args.stretch == "log":
-            img = instrument(R, white=None, black=None,
+            img = instrument(R, white=args.white, black=args.black,
                              stretch=args.stretch, psf=args.psf,
                              gamma=args.gamma)
         else:
@@ -179,8 +179,13 @@ def main():
             img = np.clip(img.astype(np.float32) * night, 0, 255).astype(np.uint8)
 
         Image.fromarray(img).save(out / "night_hemisphere_3km.png", optimize=True)
-        prev = Image.fromarray(img).resize((2160, 2160), Image.LANCZOS)
-        prev.save(out / "night_hemisphere.png", optimize=True)
+
+        def _preview(a, width=2160):
+            h, w = a.shape
+            return Image.fromarray(a).resize(
+                (width, int(width * h / w)), Image.LANCZOS)
+
+        _preview(img).save(out / "night_hemisphere.png", optimize=True)
 
         # tau / CTH previews at the same 2160 px scale
         for name, a, vmax in (("night_tau_3km.png", TAU, 40.0),
@@ -188,8 +193,7 @@ def main():
             f = np.where(np.isfinite(a), a, 0.0)
             g = np.clip(f / vmax, 0, 1) ** 0.5 * 255
             g[~np.isfinite(a)] = 0
-            Image.fromarray(np.clip(g, 0, 255).astype(np.uint8)).resize(
-                (2160, 2160), Image.LANCZOS).save(out / name)
+            _preview(np.clip(g, 0, 255).astype(np.uint8)).save(out / name)
 
         np.savez_compressed(out / "night_field.npz", R=R.astype(np.float16),
                             tau=TAU, cth=CTH, lat=lat, lon=lon)
