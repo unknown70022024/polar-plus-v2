@@ -268,6 +268,18 @@ def main(argv=None) -> int:
         return 2
 
     m = planes.metrics()
+    for name in ("phase", "tau"):
+        g = m.get(f"health_{name}_global_pct")
+        u = m.get(f"health_{name}_pct")
+        if g is None or u is None:
+            continue
+        polar = g - u
+        note = ""
+        if polar > 5.0:
+            note = ("  <- 极区整片没有反演；flags 里标了 no_retrieval，"
+                    "本产品不做极点重绘")
+        print(f" 缺失 {name}: 全球 {g:.3f}%（其中极区 {polar:.3f}%，"
+              f"门限只计 |lat|<60 的 {u:.3f}%）{note}")
     print(f" 云量 {m['cloud_fraction']:.3f}  τ_p50 {m['tau_p50']:.2f}"
           f"  τ_p99 {m['tau_p99']:.1f}  冰 {m['ice_fraction']:.3f}"
           f"  封顶 {m['tau_at_cap_fraction'] * 100:.2f}%")

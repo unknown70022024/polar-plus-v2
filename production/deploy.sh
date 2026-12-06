@@ -48,7 +48,15 @@ export PPV2_PUBLIC_BASE_URL="$BASE_URL"
 export PPV2_GATE_ENFORCE=1
 
 # ---- 1. which granule -------------------------------------------------------
-PLAN=$("$PY" -m ppv2.cli --plan 2>&1)
+# PPV2_AT=2026-12-06T10:00:00Z replays one nominal hour instead of walking.
+# Used for a manual replay, and for testing this script without waiting for a
+# fresh granule.
+AT="${PPV2_AT:-}"
+if [ -n "$AT" ]; then
+    PLAN=$("$PY" -m ppv2.cli --plan --at "$AT" 2>&1)
+else
+    PLAN=$("$PY" -m ppv2.cli --plan 2>&1)
+fi
 echo "$PLAN" >> "$LOG"
 LINE=$(printf '%s\n' "$PLAN" | grep -m1 '^INPUT' || true)
 if [ -z "$LINE" ]; then
@@ -77,9 +85,10 @@ log "选定 $HOUR  $URL"
 # shifts every following byte and the file still opens, decodes, and produces
 # a field that is subtly and silently wrong.
 PARTS=""
+NC=""
 
 fetch_granule() {
-    local url="$1" dest="$2"
+    local url="$1"
     local key size n=12 chunk round i start end want got started
 
     key=$(printf '%s' "$url" | md5sum | cut -c1-12)
@@ -99,7 +108,7 @@ fetch_granule() {
     if [ -z "${size:-}" ] || [ "$size" -lt 100000000 ]; then
         log "取不到合理的大小（${size:-未知}），退化成单流下载"
         curl -fL --retry 4 --retry-all-errors --retry-delay 5 \
-             --connect-timeout 30 --max-time 3000 -sS -o "$dest" "$url"
+             --connect-timeout 30 --max-time 3000 -sS -o "$NC" "$url"
         return $?
     fi
     log "文件 $size 字节，分 $n 段并行下载（parts: $PARTS）"
@@ -115,9 +124,27 @@ fetch_granule() {
             want=$(( end - start + 1 ))
             got=0
             [ -f "$PARTS/$i" ] && got=$(stat -c%s "$PARTS/$i" 2>/dev/null || echo 0)
+            if [ "$got" -gt "$want" ]; then
+                # Longer than the range it stands for: a curl that retried an
+                # explicit range appends that range a second time, so the file
+                # holds duplicate bytes.  Which bytes are duplicated cannot be
+                # told from the length, so the part is thrown away rather than
+                # repaired -- an HDF5 file assembled from it still opens and
+                # decodes, which is exactly the failure that must not ship.
+                log "第 $i 段 $got > $want 字节（曾被重复写入），丢弃重下"
+                rm -f "$PARTS/$i"
+                got=0
+            fi
             [ "$got" -ge "$want" ] && continue
-            ( curl -fsS --retry 2 --retry-all-errors \
-                   --connect-timeout 20 --max-time 900 \
+            # No --retry here, deliberately: a retried range re-requests from
+            # the *original* offset and appends those bytes a second time,
+            # duplicating them into the part file.  Resume is this loop's job
+            # -- it re-reads each part's size and asks for exactly the rest.
+            # --speed-limit abandons a transfer that has gone to sleep, which
+            # is what a stalled NASA connection looks like: still open,
+            # ~85 KB/s, and --max-time alone would sit on it for 15 minutes.
+            ( curl -fsS --connect-timeout 20 --max-time 600 \
+                   --speed-limit 20480 --speed-time 60 \
                    -r "$((start + got))-$end" "$url" >> "$PARTS/$i" 2>/dev/null ) &
             started=$(( started + 1 ))
         done
@@ -143,12 +170,19 @@ fetch_granule() {
         log "分段合计 $total != $size，放弃"
         return 1
     fi
-    cat "$PARTS"/$(seq -s ' ' 1 "$n") > "$dest" || return 1
+    # Concatenated one by one, not `cat "$PARTS"/$(seq ...)`: word splitting
+    # puts the directory prefix on the first name only, so that form reads
+    # segment 1 and then looks for files called "2", "3", ... in the current
+    # directory.  It fails safe (cat's status is checked) but it fails.
+    : > "$NC"
+    for i in $(seq 1 "$n"); do
+        cat "$PARTS/$i" >> "$NC" || return 1
+    done
     local got_size
-    got_size=$(stat -c%s "$dest")
+    got_size=$(stat -c%s "$NC")
     if [ "$got_size" -ne "$size" ]; then
         log "拼接后 $got_size != $size，丢弃"
-        rm -f "$dest"
+        rm -f "$NC"
         return 1
     fi
     rm -rf "$PARTS"
@@ -156,11 +190,33 @@ fetch_granule() {
     return 0
 }
 
-if ! fetch_granule "$URL" "$NC"; then
+if ! fetch_granule "$URL"; then
     log "下载未完成：$URL"
     exit 1
 fi
 log "下载完成 $(du -h "$NC" | cut -f1)"
+
+# Byte count is not integrity: a segment assembled from a duplicated tail keeps
+# the right length and the wrong bytes, and HDF5 then fails with "wrong B-tree
+# signature" halfway through the build.  This opens the file and reads one
+# band of every consumed variable before anything depends on it.  It cannot
+# catch a corrupted *data* chunk (HDF5 stores no per-chunk checksum), but it
+# catches the structural damage that reassembly produces.
+if ! "$PY" - "$NC" <<'PYCHECK' >> "$LOG" 2>&1
+import sys
+import h5py
+with h5py.File(sys.argv[1], "r") as f:
+    for name in ("cloud_phase", "cloud_optical_depth", "cloud_top_height"):
+        f[name][0, 3000:3060, :].max()
+    f["lat"][:]
+print("HDF5 结构检查通过")
+PYCHECK
+then
+    log "下载的文件读不出来（结构损坏），丢弃，下次重下"
+    rm -f "$NC"
+    rm -rf "$PARTS"
+    exit 1
+fi
 
 # ---- 3. build (no publish yet: storms.json/aurora.json are attached next) ---
 rm -rf "$OUT"

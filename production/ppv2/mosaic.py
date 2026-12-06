@@ -110,6 +110,11 @@ class CodePlanes:
             # The global figure is where a polar gap is visible: it is real
             # data loss, just not loss the gate counts (nothing can repair it).
             out[f"health_{name}_global_pct"] = round(float(hh.global_pct), 3)
+            # The difference is the polar cap.  v1 could ignore it because
+            # SSEC repainted |lat|>60; v2 does not, so every run states how
+            # much of the globe it is publishing without data.
+            out[f"health_{name}_polar_pct"] = round(
+                float(hh.global_pct) - float(hh.unfillable_pct), 3)
         info = self.source_info or {}
         if info.get("albedo") == "constant":
             # Say it in the audit too: a flat albedo plane is not an error but
