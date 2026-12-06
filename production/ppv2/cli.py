@@ -11,7 +11,7 @@
         --lat0 20 --lat1 36 --lon0 100 --lon1 118 --out out_cn
 
 Exit codes: 0 published (or built locally), 2 gate rejected, 3 nothing to do,
-1 error.
+4 the source file changed while we were reading it, 1 error.
 """
 from __future__ import annotations
 
@@ -56,6 +56,15 @@ def time_from_name(path_or_url: str) -> datetime | None:
         return d
     except ValueError:
         return None
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:                                   # noqa: BLE001 - defensive
+        pass
+    return None
 
 
 def is_global(lat0, lat1, lon0, lon1) -> bool:
@@ -111,7 +120,9 @@ def resolve_source(a, base_url: str, version: str) -> dict:
     live = bool(base_url) and base_url.startswith("http") \
         and "localhost" not in base_url and "127.0.0.1" not in base_url
     root = fetch.live_root(base_url) if live else None
-    floor = fetch.resolve_floor(base_url, version, override=a.floor_ts, root=root)
+    local_root = _read_json(Path(a.out) / "root.json")
+    floor = fetch.resolve_floor(base_url, version, override=a.floor_ts,
+                                root=root, local_root=local_root)
     print(f" 下界：{floor.reason}"
           + (f" -> {floor.when:%Y%m%d_%H%M}" if floor.when else ""))
     if floor.bootstrap:
@@ -134,6 +145,9 @@ def resolve_source(a, base_url: str, version: str) -> dict:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="build and publish the pole-to-pole cloud field")
     p.add_argument("--gcc", default="", help="local GCC .nc or an HTTP URL (default: walk)")
+    p.add_argument("--gcc-url", default="",
+                   help="the URL a local --gcc was downloaded from, so the "
+                        "file's identity can be checked after the read")
     p.add_argument("--lat0", type=float, default=-90.0)
     p.add_argument("--lat1", type=float, default=90.0)
     p.add_argument("--lon0", type=float, default=0.0)
@@ -161,6 +175,8 @@ def main(argv=None) -> int:
     p.add_argument("--publish-dry-run", action="store_true",
                    help="build the commit but do not push")
     p.add_argument("--remote", default="", help="git remote for --publish")
+    p.add_argument("--allow-placeholder", action="store_true",
+                   help="permit publishing a localhost baseUrl (smoke tests only)")
     p.add_argument("--skip-if-unchanged", action="store_true",
                    help="do not publish when the field did not move")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -208,6 +224,14 @@ def main(argv=None) -> int:
 
     # ---- read and encode ----------------------------------------------------
     regional = not is_global(a.lat0, a.lat1, a.lon0, a.lon1)
+    # Ported from v1: NASA rewrites each hourly file in place for hours, so the
+    # bytes we just downloaded can be a mix of two versions.  The identity is
+    # taken before and after the read; if it moved, nothing from this read is
+    # published.
+    verify_url = a.gcc_url or (source if str(source).startswith("http") else "")
+    before_sig = fetch.signature(verify_url) if verify_url else None
+    if verify_url and before_sig is None:
+        print(" 警告：取不到源文件签名，本次无法校验读取期间是否被改写")
     try:
         if regional:
             print(f" 区域 {a.lat0}..{a.lat1}N / {a.lon0}..{a.lon1}E（逐窗读取）")
@@ -223,6 +247,17 @@ def main(argv=None) -> int:
         if a.verbose:
             raise
         return 1
+
+    if verify_url:
+        after_sig = fetch.signature(verify_url)
+        if not fetch.stable(before_sig, after_sig):
+            if before_sig is None or after_sig is None:
+                print(" 取不到源文件签名，无法确认读取期间文件没被改写，"
+                      "本次不发布（失败关闭）")
+            else:
+                print(f" 源文件在读取期间被改写（{after_sig} ≠ {before_sig}），"
+                      f"本次不发布，下一次运行会重取")
+            return 4
 
     planes.time = picked["time"]
     enforce = bool(a.enforce_gate or GATE_ENFORCE)
@@ -290,6 +325,7 @@ def main(argv=None) -> int:
             res = publish_mod.publish(
                 a.out, remote=(a.remote or None),
                 dry_run=a.publish_dry_run,
+                allow_placeholder=a.allow_placeholder,
                 message=f"cloud field {root[ROOT_TS_KEY]} ({version})")
         except Exception as exc:                        # noqa: BLE001 - defensive
             print(f" 发布失败：{exc}")

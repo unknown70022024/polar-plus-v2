@@ -99,6 +99,7 @@ jobs:
           set +e
           python -m ppv2.cli \
             --gcc ../data/gcc.nc \
+            --gcc-url "${{ steps.pick.outputs.url }}" \
             --time "${{ steps.pick.outputs.stamp }}" \
             --out ../out_field \
             --enforce-gate \
@@ -109,6 +110,7 @@ jobs:
           case "$CODE" in
             0) echo "published" ;;
             3) echo "nothing to do"; exit 0 ;;
+            4) echo "::warning::源文件在读取期间被 NASA 改写，本次不发布，下一小时重取"; exit 0 ;;
             2) echo "::warning::完整性门限不通过，本次未发布"; exit 0 ;;
             *) exit "$CODE" ;;
           esac

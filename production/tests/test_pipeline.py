@@ -342,6 +342,59 @@ class TestFetch(unittest.TestCase):
         self.assertIn("下界", ch.reason)
 
 
+class TestFloorRobustness(unittest.TestCase):
+    """The floor must never be able to freeze the product forever."""
+
+    NOW = datetime(2026, 12, 6, 12, 30, tzinfo=UTC)
+
+    def test_a_future_timestamp_is_clamped_not_obeyed(self):
+        """A live root.json dated in the future would otherwise block every
+        candidate the search window can produce -- a silent, permanent stop."""
+        root = {"timestamp": "20270101_000000", "version": "v"}
+        floor = fetch.resolve_floor("https://x", "v", now=self.NOW, root=root)
+        # Not obeyed: the floor is pulled back to the current hour, so the
+        # pipeline is stalled for a couple of hours rather than for as long as
+        # that file stays live.
+        self.assertLessEqual(floor.when, self.NOW)
+        self.assertEqual(floor.when, self.NOW.replace(minute=0, second=0,
+                                                      microsecond=0))
+        self.assertFalse(floor.blocks(self.NOW + timedelta(hours=1)))
+
+    def test_the_later_of_the_two_sources_wins(self):
+        remote = {"timestamp": "20261206_080000", "version": "v"}
+        local = {"timestamp": "20261206_100000", "version": "v"}
+        floor = fetch.resolve_floor("https://x", "v", now=self.NOW,
+                                    root=remote, local_root=local)
+        self.assertEqual(floor.when, datetime(2026, 12, 6, 10, tzinfo=UTC))
+        # and the other way round: an older local copy cannot lower the remote
+        floor2 = fetch.resolve_floor("https://x", "v", now=self.NOW,
+                                     root=local, local_root=remote)
+        self.assertEqual(floor2.when, datetime(2026, 12, 6, 10, tzinfo=UTC))
+
+    def test_no_source_at_all_is_a_bootstrap(self):
+        floor = fetch.resolve_floor("https://x", "v", now=self.NOW,
+                                    root=None, local_root=None)
+        self.assertTrue(floor.bootstrap)
+        self.assertLess(floor.when, self.NOW - timedelta(hours=40))
+
+    def test_override_disable_is_accepted(self):
+        floor = fetch.resolve_floor("https://x", "v", now=self.NOW,
+                                    root={"timestamp": "20261206_100000",
+                                          "version": "v"}, override="disable")
+        self.assertLess(floor.when, self.NOW - timedelta(hours=40))
+
+
+class TestStability(unittest.TestCase):
+    """A file rewritten during the read must not be published."""
+
+    def test_signatures_compare_by_content(self):
+        a = ("1400000000", "Sat, 05 Dec 2026 02:00:44 GMT", '"x"')
+        self.assertTrue(fetch.stable(a, tuple(a)))
+        self.assertFalse(fetch.stable(a, ("1400000001",) + a[1:]))
+        self.assertFalse(fetch.stable(None, a))
+        self.assertFalse(fetch.stable(a, None))
+
+
 class TestDiscovery(unittest.TestCase):
     """The walk, exercised without the network.
 
@@ -415,13 +468,40 @@ class TestDiscovery(unittest.TestCase):
 
 
 class TestPublish(unittest.TestCase):
-    def _tree(self, d: Path) -> Path:
+    def _tree(self, d: Path, manifest: dict | None = None) -> Path:
         out = d / "out"
         (out / "L0" / "tau").mkdir(parents=True)
         (out / "L0" / "tau" / "px.webp").write_bytes(b"RIFF\0\0\0\0WEBP")
-        (out / "root.json").write_text(json.dumps({"timestamp": "20261206_100000"}),
-                                       encoding="utf-8")
+        data = {"timestamp": "20261206_100000",
+                "baseUrl": "https://example.org/polar/",
+                "version": "abc123"}
+        data.update(manifest or {})
+        (out / "root.json").write_text(json.dumps(data), encoding="utf-8")
         return out
+
+    def test_refuses_a_placeholder_base_url(self):
+        """Shipping localhost would point every client at a dead host."""
+        with tempfile.TemporaryDirectory() as d:
+            out = self._tree(Path(d), {"baseUrl": "http://localhost:8080/cloudfield/"})
+            with self.assertRaises(publish.PublishError):
+                publish.publish(out, dry_run=True, workdir=Path(d) / "w")
+            res = publish.publish(out, dry_run=True, workdir=Path(d) / "w",
+                                  allow_placeholder=True)
+            self.assertFalse(res["pushed"])
+
+    def test_refuses_a_manifest_without_a_timestamp(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = self._tree(Path(d), {"timestamp": ""})
+            with self.assertRaises(publish.PublishError):
+                publish.publish(out, dry_run=True, workdir=Path(d) / "w")
+
+    def test_the_site_root_gets_a_default_document(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = self._tree(Path(d))
+            res = publish.publish(out, dry_run=True, workdir=Path(d) / "w")
+            idx = Path(res["repo"]) / "index.html"
+            self.assertTrue(idx.is_file())
+            self.assertIn("20261206_100000", idx.read_text(encoding="utf-8"))
 
     def test_dry_run_makes_one_orphan_commit(self):
         with tempfile.TemporaryDirectory() as d:

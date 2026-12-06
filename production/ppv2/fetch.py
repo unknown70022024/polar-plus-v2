@@ -145,6 +145,33 @@ def head(url: str, timeout: int = HEAD_TIMEOUT) -> dict | None:
         return None
 
 
+def signature(url: str) -> tuple | None:
+    """(Content-Length, Last-Modified, ETag) -- a file's identity, not its data.
+
+    Ported from v1 (`_head_gcc`).  NASA rewrites each hourly file in place for
+    hours, so a download can be a mix of two versions: half the bands from
+    before the rewrite and half from after.  Nothing in the data says so --
+    both halves look valid -- which is why the check is on the file's identity
+    taken before and after the read.
+    """
+    try:
+        with _request(url, method="HEAD", timeout=HEAD_TIMEOUT,
+                      retries=0) as r:
+            return (r.headers.get("Content-Length"),
+                    r.headers.get("Last-Modified"),
+                    r.headers.get("ETag"))
+    except Exception as exc:                            # noqa: BLE001 - defensive
+        logger.info("HEAD %s 失败: %s", url, exc)
+        return None
+
+
+def stable(before, after) -> bool:
+    """True when the two signatures agree.  Unknown signatures are not stable."""
+    if before is None or after is None:
+        return False
+    return tuple(before) == tuple(after)
+
+
 # ---------------------------------------------------------------------------
 # Naming
 # ---------------------------------------------------------------------------
@@ -347,8 +374,26 @@ class Floor:
 _UNSET = object()
 
 
+def clamp_future(when: datetime | None, now: datetime) -> datetime | None:
+    """Pull a timestamp ahead of now back to the top of the current hour.
+
+    Ported from v1.  A live root.json with a timestamp in the future (clock
+    skew, a hand-edited file, a bad merge) would otherwise put the floor above
+    every candidate the search window can produce, and the pipeline would
+    publish nothing -- for as long as that file is live.  Clamping turns a
+    permanent silent outage into a one-hour delay.
+    """
+    if when is None or when <= now:
+        return when
+    floored = now.replace(minute=0, second=0, microsecond=0)
+    logger.warning("时间戳 %s 晚于当前时刻，已夹到 %s",
+                   when.strftime("%Y%m%d_%H%M"), floored.strftime("%Y%m%d_%H%M"))
+    return floored
+
+
 def resolve_floor(base_url: str, version: str, now: datetime | None = None,
-                  override: str | None = None, root=_UNSET) -> Floor:
+                  override: str | None = None, root=_UNSET,
+                  local_root: dict | None = None) -> Floor:
     """Combine the explicit override, the live field and the search window.
 
     The live field's version decides whether the floor applies at all.  A live
@@ -363,33 +408,44 @@ def resolve_floor(base_url: str, version: str, now: datetime | None = None,
         override = os.environ.get(FLOOR_TS_ENV, "")
     override = str(override or "").strip()
 
-    if override.lower() in ("none", "off", "0"):
+    if override.lower() in ("none", "off", "0", "disable", "disabled"):
         return Floor(when=window, reason=f"{FLOOR_TS_ENV}=none，只受搜索窗口约束")
     if override:
         parsed = parse_ts(override)
         if parsed is None:
             logger.warning("%s=%r 无法解析，忽略", FLOOR_TS_ENV, override)
         else:
-            return Floor(when=max(parsed, window),
-                         reason=f"{FLOOR_TS_ENV}={parsed:%Y%m%d_%H%M}")
+            forced = clamp_future(parsed, now)
+            return Floor(when=max(forced, window),
+                         reason=f"{FLOOR_TS_ENV}={forced:%Y%m%d_%H%M}")
 
     if root is _UNSET:
         root = live_root(base_url)
-    if not root:
+
+    # Two sources, later wins -- v1's rule.  The remote copy is what clients
+    # see; the local one is the last run's output in the same directory, which
+    # is the freshest thing known when the remote is unreachable or this is a
+    # local replay.  Taking the later of the two means the floor can never
+    # regress, whichever source happens to be available.
+    candidates = [r for r in (root, local_root) if r]
+    if not candidates:
         return Floor(when=window,
-                     reason="线上没有 root.json（首次发布，或地址不可用）",
+                     reason="没有线上 root.json，也没有本地上一版（首次发布）",
                      bootstrap=True)
-    live_ts = parse_ts(root.get("timestamp"))
-    live_ver = str(root.get("version") or "")
+    live = max(candidates, key=lambda r: parse_ts(r.get("timestamp"))
+               or datetime.min.replace(tzinfo=timezone.utc))
+    live_ts = parse_ts(live.get("timestamp"))
+    live_ver = str(live.get("version") or "")
     if live_ts is None:
-        return Floor(when=window, reason="线上 root.json 没有可用的 timestamp",
+        return Floor(when=window, reason="上一版 root.json 没有可用的 timestamp",
                      bootstrap=True)
     if live_ver != str(version):
         return Floor(when=window, bootstrap=True,
-                     reason=(f"线上版本 {live_ver or '(无)'} ≠ 本次 {version}，"
+                     reason=(f"上一版版本 {live_ver or '(无)'} ≠ 本次 {version}，"
                              f"首个新版本发布会忽略一次下界"))
+    live_ts = clamp_future(live_ts, now)
     return Floor(when=max(live_ts, window),
-                 reason=f"线上 {live_ts:%Y%m%d_%H%M}（版本一致）")
+                 reason=f"上一版 {live_ts:%Y%m%d_%H%M}（版本一致）")
 
 
 # ---------------------------------------------------------------------------

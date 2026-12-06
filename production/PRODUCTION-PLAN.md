@@ -393,7 +393,7 @@ production/
   tools/
     render_qc.py          发布结果 -> 图（同样的算子，日月两种光）
     gate_survey.py        M0 仪器：在真实文件上测完整性
-  tests/                  50 个单元测试
+  tests/                  65 个单元测试
 .github/workflows/
   production-field.yml    解析输入 -> 下载 -> 构建发布
 ```
@@ -617,3 +617,50 @@ GCC granule (6480 x 12960)
    与缓存头、CDN 的 `root.json` 新鲜度都还没验。
 3. **M6 应用侧**：加载器 + GLSL 算子 + 黄金向量。在它完成前，地球上是旧纹理。
 4. **τ<10 偏暗 10%**：缺 Rayleigh 空气光项（§9.7），仍标注为已知偏差。
+
+### 11.8 v1 鲁棒性机制迁移对照
+
+v1（`polar_plus`）的完整性校验、`root.json`、版本标记和线上更新控制是它的核心资产，
+这一节逐条对账。✓ 已迁 · ＋ 本轮补上 · △ 有差异 · ⚠ 未完成或不可用。
+
+**完整性校验（`health.py`）**
+
+| v1 | ppv2 |
+|---|---|
+| 面积加权 `sin(hi)-sin(lo)`，不是中点 `cos` | ✓ `health.row_area_weights` |
+| 只算 |lat|<60（capfill 补不了的带）| ✓ `REPAIRABLE_LAT = 60.0` |
+| 阈值落在实测缝里（0.760% / 1.037% → 1.05%）| ⚠ 仍借用 v1 的 1.05%，M0 只测了 2 个文件 |
+| 流式累加，一次只占一个带 | ✓ `VariableHealth.add_band` |
+| 死块计数降级为纯诊断 | ✓ `count_dead_blocks`，不参与判定 |
+| enforce / shadow 两种模式 | ＋ 本轮修掉反转 bug：默认影子，workflow 里显式打开 |
+| 任何失败不得中断运行 | ✓ 每个入口返回可用值，不抛 |
+| HEAD 前后签名比对，读取期间被改写就丢弃 | ＋ 本轮补上：`--gcc-url` → `fetch.signature` 前后比对，不一致退出码 4，失败关闭 |
+| 同一小时不重试（换下一小时）| ✓ 回溯即换 |
+
+**版本标记与更新控制（`config.py` + `health.py`）**
+
+| v1 | ppv2 |
+|---|---|
+| 12 位 git sha；`PPV2_VERSION` → 构建期文件 → `GITHUB_SHA` → git → `dev` | ✓ 同一顺序，有测试 |
+| `root.json` 带 `version` | ✓ 另加算子指纹 `operator` |
+| 线上版本不同（或无）→ 本构建首次运行，忽略下界一次 | ✓ `resolve_floor`，搜索窗口仍生效 |
+| `POLAR_FLOOR_TS` → `none`/`off`/`disable`/显式时间 | ✓ `PPV2_FLOOR_TS`，含 `disable` |
+| 未来时间戳夹到当前小时（否则永久不发） | ＋ 本轮补上 `clamp_future`，有测试 |
+| 线上 + 本地两份 `root.json`，取更晚的 | ＋ 本轮补上 `local_root`（同一个输出目录上次的清单）|
+| 旧 `gate=1` 标记当作"版本不同" | △ 等价（无 `version` 即 bootstrap），日志不如 v1 具体 |
+| 体积预筛只能跳过，绝不接受 | ✓ 两轮：带过滤 → 不带过滤 |
+| 参考体积来自线上文件的 `Content-Length` | △ 改用 `root.json` 的 `source_bytes`（本产品自己的记录）；本地 `--gcc` 时为 `null`，预筛自动关闭 |
+| `MIN_AGE_HOURS = 2`、`SEARCH_HOURS = 48` | ✓ |
+| 逐小时 HEAD 回溯 | ✓ 且更便宜：先读目录索引（一天一页 ~3 KB），失败才逐小时 HEAD；连续 3 次失败判定主机不可达（50 s 收工）|
+
+**发布（`azure/publish.py`）**
+
+| v1 | ppv2 |
+|---|---|
+| 没有 `root.json` 拒发 | ✓ `publish.publish` 抛 |
+| 没有 `baseUrl` / `timestamp` 拒发 | ＋ 本轮补上 `check_manifest` |
+| 占位 `baseUrl`（localhost 等）拒发，`--allow-placeholder` 才放 | ＋ 本轮补上，实测退出码 1 |
+| `index.html` 默认文档 | ＋ 本轮补上（Pages 站点根不再 404）|
+| `root.json` 最后上传（客户端的提交点）| ✓ 等价且更强：GitHub Pages 是**一次 commit 原子替换**，不存在"清单已到、面还没到"的中间态 |
+| `Cache-Control: no-cache` | ⚠ **Pages 无法逐文件设响应头**。Pages 对 HTML/JSON 大致给 10 分钟缓存，所以客户端要么带缓存参数（`root.json?t=<hour>`），要么容忍最多一个发布周期的滞后。这是 v1 在 Azure 上白拿、我们在 Pages 上拿不到的东西 |
+| 多目标发布（local / blob / swa）| △ 不需要：单一 `gh-pages` 目标；本地用 `--publish-dry-run` |

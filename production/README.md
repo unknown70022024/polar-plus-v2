@@ -22,7 +22,7 @@ root.json  metrics.json
 ```
 
 - [PRODUCTION-PLAN.md](PRODUCTION-PLAN.md) — 开发报告、被否决的方案和理由。
-- `tests/` — 57 个单元测试：`python -m unittest discover -s tests`。
+- `tests/` — 65 个单元测试：`python -m unittest discover -s tests`。
 - `tools/render_qc.py` — 把发布结果画成图（同样的算子，日月两种光）。
   本次全球场的效果：![全球场，日/月两种光](../docs/v8_global_field_sun_moon.png)
 - `tools/gate_survey.py` — M0 仪器：在真实文件上测门限。
@@ -66,6 +66,13 @@ root.json  metrics.json
 - 先编码再投影：发布的就是被测过的那张数组。
 - 全球反照率必须在整幅上算：半幅加 24 行 halo 与整幅最多差 0.052 反照率（4.5% 的像素差超过一个码），因为 25 km 格网是被重新推断的。这一趟就是 3.1 GB 内存的来源，值得。
 - WebP effort 取 method=5：和 method=6 同样字节（1024² tau 面 160.4 kB），CPU 是 1/6。
+
+## v1 机制的迁移状态
+
+完整性校验、`root.json`、版本标记、线上更新控制都在，逐条对照见计划 §11.8。
+本轮补上了四条之前漏掉的：**未来时间戳夹取**（否则永久不发）、**本地+线上双源下界**、
+**读取期间被改写就丢弃**（`--gcc-url`，退出码 4）、**占位 baseUrl 拒发**。
+一处拿不到：Pages 不能逐文件设 `Cache-Control`，客户端轮询 `root.json` 要带缓存参数。
 
 ## 还没做的
 

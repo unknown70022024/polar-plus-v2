@@ -17,6 +17,7 @@ the files are on disk; publication is a copy.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -27,6 +28,11 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 BRANCH = "gh-pages"
+# A manifest advertising one of these would point every client at a dead URL.
+# Ported from v1, which learned it after substituting the literal string
+# "owner" for the repo owner when GITHUB_REPOSITORY was unset: the result
+# looked like a real host and would have shipped silently.
+PLACEHOLDER_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "owner.github.io")
 # GitHub Pages runs Jekyll unless told not to; it also skips files whose names
 # start with "_" and can choke on binary trees.  One empty file removes the
 # whole class of problem.
@@ -35,6 +41,64 @@ NOJEKYLL = ".nojekyll"
 
 class PublishError(RuntimeError):
     pass
+
+
+def check_manifest(root_json: Path, allow_placeholder: bool = False) -> dict:
+    """Validate root.json before anything is staged.  Raises PublishError.
+
+    Three refusals, all of them about not shipping a manifest the client
+    cannot use: no baseUrl, no timestamp, or a baseUrl that is really our
+    local placeholder.
+    """
+    try:
+        data = json.loads(root_json.read_text(encoding="utf-8"))
+    except Exception as exc:                            # noqa: BLE001 - defensive
+        raise PublishError(f"{root_json} 不是合法 JSON：{exc}")
+    if not isinstance(data, dict):
+        raise PublishError(f"{root_json} 顶层不是对象")
+    base_url = str(data.get("baseUrl") or "").strip()
+    timestamp = str(data.get("timestamp") or "").strip()
+    if not base_url:
+        raise PublishError("root.json 没有 baseUrl，拒绝发布")
+    if not timestamp:
+        raise PublishError("root.json 没有 timestamp，拒绝发布")
+    host = base_url.split("//", 1)[-1].split("/", 1)[0].split(":")[0]
+    if host in PLACEHOLDER_HOSTS and not allow_placeholder:
+        raise PublishError(
+            f"root.json 的 baseUrl 是本地占位地址（{base_url}）。"
+            f"设置 PPV2_PUBLIC_BASE_URL 后再发布，或加 --allow-placeholder "
+            f"（仅限本地冒烟测试）")
+    return data
+
+
+def index_html(manifest: dict) -> str:
+    """A default document for the site root.
+
+    Not decorative: GitHub Pages 404s the site root without one, and the same
+    requirement surfaced in v1 as an `swa deploy` failure *after* the whole
+    tree had been uploaded.  It is also the only human-readable statement of
+    which field is live.
+    """
+    ts = manifest.get("timestamp") or "(unknown)"
+    base = (manifest.get("baseUrl") or "").rstrip("/")
+    return f"""<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>polar-plus-v2 cloud field</title>
+<style>body{{font:15px/1.6 system-ui,sans-serif;margin:3rem auto;max-width:40rem;
+padding:0 1rem;color:#222}}code{{background:#f2f2f2;padding:.1rem .3rem;
+border-radius:3px}}</style></head>
+<body>
+<h1>polar-plus-v2 云场</h1>
+<p>客户端只需要 <a href="root.json">root.json</a>；六面立方体的每一级都从清单里的
+路径取。</p>
+<ul>
+  <li>已发布时刻：<code>{ts}</code></li>
+  <li>清单：<a href="root.json">root.json</a></li>
+  <li>示例面：<a href="L1/tau/pz.webp">L1/tau/pz.webp</a></li>
+</ul>
+<p>这一页只是给人看的；应用不请求它。</p>
+</body></html>
+"""
 
 
 def _git(*args, cwd=None, check=True, env=None) -> subprocess.CompletedProcess:
@@ -73,7 +137,8 @@ def _identity_env(author: str | None, email: str | None) -> dict:
     return env
 
 
-def stage_tree(src: str | Path, dest: str | Path) -> list[Path]:
+def stage_tree(src: str | Path, dest: str | Path,
+               manifest: dict | None = None) -> list[Path]:
     """Copy the built tree into ``dest`` and add .nojekyll.
 
     Returns the files copied.  Only regular files are copied; no symlinks, so
@@ -93,13 +158,18 @@ def stage_tree(src: str | Path, dest: str | Path) -> list[Path]:
     nj = dest / NOJEKYLL
     nj.write_bytes(b"")
     written.append(Path(NOJEKYLL))
+    if manifest is not None:
+        idx = dest / "index.html"
+        idx.write_text(index_html(manifest), encoding="utf-8")
+        written.append(Path("index.html"))
     return written
 
 
 def publish(src: str | Path, remote: str | None = None, branch: str = BRANCH,
             message: str | None = None, author: str | None = None,
             email: str | None = None, dry_run: bool = False,
-            workdir: str | Path | None = None) -> dict:
+            workdir: str | Path | None = None,
+            allow_placeholder: bool = False) -> dict:
     """Rebuild ``branch`` as a single commit of ``src`` and force push it.
 
     ``dry_run`` (or no remote at all) commits locally and stops, which is what
@@ -112,6 +182,7 @@ def publish(src: str | Path, remote: str | None = None, branch: str = BRANCH,
     root_json = src / "root.json"
     if not root_json.is_file():
         raise PublishError(f"{root_json} 不存在，拒绝发布一个没有清单的目录")
+    manifest = check_manifest(root_json, allow_placeholder=allow_placeholder)
 
     env = _identity_env(author, email)
     tmp = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="ppv2-pub-"))
@@ -120,7 +191,7 @@ def publish(src: str | Path, remote: str | None = None, branch: str = BRANCH,
         shutil.rmtree(repo)
     repo.mkdir(parents=True)
 
-    files = stage_tree(src, repo)
+    files = stage_tree(src, repo, manifest)
     _git("init", "-q", "-b", branch, cwd=repo, env=env)
     _git("add", "-A", cwd=repo, env=env)
     msg = message or f"cloud field {_stamp(root_json)}"
@@ -162,7 +233,6 @@ def _redact(url: str) -> str:
 
 def _stamp(root_json: Path) -> str:
     try:
-        import json
         return str(json.loads(root_json.read_text(encoding="utf-8")).get(
             "timestamp", "unknown"))
     except Exception:                                   # noqa: BLE001 - defensive
