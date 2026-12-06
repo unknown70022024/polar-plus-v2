@@ -1,0 +1,15 @@
+{
+ "R_nadir_p50": 0.09513147175312042,
+ "R_nadir_p95": 0.4829014539718628,
+ "R_single_share": 0.012656020000576973,
+ "R_diffuse_share": 0.698199450969696,
+ "surface_albedo": 0.12,
+ "surface_note": "constant 0.12; no land/sea mask in this demo",
+ "single_scattering": "3-D HG, 3-D sun-shadow shift",
+ "multiple_scattering": "two-stream R_col=tau'/(1+tau'), tau'=(1-g)tau",
+ "oblique_vza_deg": 45.0,
+ "oblique_az_deg": 90.0,
+ "sun_mode": "actual",
+ "moon_illum": 1.0,
+ "sun_note": "actual subsolar point"
+}

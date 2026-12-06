@@ -1,0 +1,53 @@
+{
+ "source": "gcc_v2a",
+ "grid": [
+  1080,
+  1080
+ ],
+ "nz": 41,
+ "dz_km": 0.5,
+ "cloud_fraction": 0.47113168724279836,
+ "tau_p50": 3.129999876022339,
+ "tau_p95": 33.88999938964844,
+ "cth_p50": 3.0990002155303955,
+ "cth_p95": 12.9660005569458,
+ "reff_p50": 14.5,
+ "ice_fraction": 0.1465440672153635,
+ "a_surf_p10_p50_p90": [
+  0.11999999731779099,
+  0.11999999731779099,
+  0.11999999731779099
+ ],
+ "provenance": {
+  "source": "gcc_v2a",
+  "gcc_file": "https://satcorps.larc.nasa.gov/prod/GCC-GEO-LEO/v2a/visst-pixel-netcdf/2026/11/22/satcorps-gcc.v02a.geoleo.glob-comp.2026326.1700.3km.nc",
+  "gcc_region": [
+   -5.0,
+   25.0,
+   -65.0,
+   -35.0
+  ],
+  "gcc_indices": [
+   2340,
+   3420,
+   4140,
+   5220
+  ],
+  "gcc_stride": 1,
+  "time": "2026-11-22T17:00:21Z",
+  "note": "cloud_top/bottom/effective height + COD + reff + phase; remote HDF5 crop (only overlapping chunks downloaded)",
+  "range_stats": {
+   "requested_bytes": 109051904,
+   "block_reads": 26,
+   "block_size_bytes": 4194304
+  },
+  "valid_frac": {
+   "cloud_top_height": 0.4718792866941015,
+   "cloud_bottom_height": 0.4718792866941015,
+   "cloud_eff_height": 0.4718792866941015,
+   "cloud_optical_depth": 0.4718792866941015,
+   "cloud_eff_particle_size": 0.4718792866941015,
+   "cloud_phase": 1.0
+  }
+ }
+}

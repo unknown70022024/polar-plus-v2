@@ -1,0 +1,114 @@
+{
+ "cfg": {
+  "source": "gcc",
+  "gcc": "https://satcorps.larc.nasa.gov/prod/GCC-GEO-LEO/v2a/visst-pixel-netcdf/2026/11/22/satcorps-gcc.v02a.geoleo.glob-comp.2026326.1700.3km.nc",
+  "abi_l2_dir": "data",
+  "abi_c02": "data/OR_ABI-L1b-RadF-M6C02_G19_s20263261700216_e20263261709524_c20263261709560.nc",
+  "out": "out",
+  "lat0": "-5.0",
+  "lat1": "25.0",
+  "lon0": "-65.0",
+  "lon1": "-35.0",
+  "time": "2026-11-22T17:00:21Z",
+  "ref_time": "",
+  "sun_mode": "actual",
+  "stride": "1",
+  "nxy": "1080",
+  "stretch": "reinhard",
+  "black": "None",
+  "white": "None",
+  "psf": "0.6",
+  "views": "both"
+ },
+ "l1": {
+  "source": "gcc_v2a",
+  "grid": [
+   1080,
+   1080
+  ],
+  "nz": 41,
+  "dz_km": 0.5,
+  "cloud_fraction": 0.47113168724279836,
+  "tau_p50": 3.129999876022339,
+  "tau_p95": 33.88999938964844,
+  "cth_p50": 3.0990002155303955,
+  "cth_p95": 12.9660005569458,
+  "reff_p50": 14.5,
+  "ice_fraction": 0.1465440672153635,
+  "a_surf_p10_p50_p90": [
+   0.11999999731779099,
+   0.11999999731779099,
+   0.11999999731779099
+  ],
+  "provenance": {
+   "source": "gcc_v2a",
+   "gcc_file": "https://satcorps.larc.nasa.gov/prod/GCC-GEO-LEO/v2a/visst-pixel-netcdf/2026/11/22/satcorps-gcc.v02a.geoleo.glob-comp.2026326.1700.3km.nc",
+   "gcc_region": [
+    -5.0,
+    25.0,
+    -65.0,
+    -35.0
+   ],
+   "gcc_indices": [
+    2340,
+    3420,
+    4140,
+    5220
+   ],
+   "gcc_stride": 1,
+   "time": "2026-11-22T17:00:21Z",
+   "note": "cloud_top/bottom/effective height + COD + reff + phase; remote HDF5 crop (only overlapping chunks downloaded)",
+   "range_stats": {
+    "requested_bytes": 109051904,
+    "block_reads": 26,
+    "block_size_bytes": 4194304
+   },
+   "valid_frac": {
+    "cloud_top_height": 0.4718792866941015,
+    "cloud_bottom_height": 0.4718792866941015,
+    "cloud_eff_height": 0.4718792866941015,
+    "cloud_optical_depth": 0.4718792866941015,
+    "cloud_eff_particle_size": 0.4718792866941015,
+    "cloud_phase": 1.0
+   }
+  }
+ },
+ "l2": {
+  "R_nadir_p50": 0.09513147175312042,
+  "R_nadir_p95": 0.4829014539718628,
+  "R_single_share": 0.012656020000576973,
+  "R_diffuse_share": 0.698199450969696,
+  "surface_albedo": 0.12,
+  "surface_note": "constant 0.12; no land/sea mask in this demo",
+  "single_scattering": "3-D HG, 3-D sun-shadow shift",
+  "multiple_scattering": "two-stream R_col=tau'/(1+tau'), tau'=(1-g)tau",
+  "oblique_vza_deg": 45.0,
+  "oblique_az_deg": 90.0,
+  "sun_mode": "actual",
+  "moon_illum": 1.0,
+  "sun_note": "actual subsolar point"
+ },
+ "l3": {
+  "white_point": 1.0,
+  "black_point": 0.0,
+  "stretch": "reinhard",
+  "shoulder": null,
+  "psf_sigma_px": 0.6,
+  "grid": [
+   1080,
+   1080
+  ],
+  "dx_km_approx": 3.0452444553375244,
+  "R_p50": 0.09513147175312042,
+  "R_p95": 0.4829014539718628,
+  "abi_valid_frac": 0.9997590877914952,
+  "corr": 0.7118784132366639,
+  "rmse": 0.13446158170700073,
+  "bias": -0.0009631834691390395,
+  "hp_corr_3km": 0.15894990921463428,
+  "hp_corr_6km": 0.3065705264973189,
+  "hp_corr_12km": 0.4288155561922575,
+  "hp_corr_24km": 0.512924557215997,
+  "hp_corr_note": "Gaussian high-pass; same sigma on both fields"
+ }
+}
