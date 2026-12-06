@@ -1,0 +1,43 @@
+{
+ "shape": [
+  6480,
+  12960
+ ],
+ "cloud_fraction": 0.5352703356005182,
+ "ice_fraction": 0.2543928374104557,
+ "tau_at_cap_fraction": 0.0119283812490474,
+ "no_retrieval_fraction": 0.2365676440329218,
+ "tau_p50": 3.4657633427588026,
+ "tau_p95": 45.49168394974074,
+ "tau_p99": 150.0,
+ "health_phase_pct": 0.054,
+ "health_phase_global_pct": 6.462,
+ "health_tau_pct": 0.447,
+ "health_tau_global_pct": 0.694,
+ "health_cloud_top_height_pct": 0.447,
+ "health_cloud_top_height_global_pct": 0.694,
+ "health_cloud_bottom_height_pct": 0.447,
+ "health_cloud_bottom_height_global_pct": 0.694,
+ "albedo_degraded": true,
+ "albedo_value": 0.12,
+ "levels": [
+  "L0",
+  "L1",
+  "L2"
+ ],
+ "gate": "完整性 通过: phase: 不可修复缺失 0.054%（全球 6.462%，最差行 4337 = 0.1%） | tau: 不可修复缺失 0.447%（全球 0.694%，最差行 2681 = 3.6%） | cloud_top_height: 不可修复缺失 0.447%（全球 0.694%，最差行 2681 = 3.6%） | cloud_bottom_height: 不可修复缺失 0.447%（全球 0.694%，最差行 2681 = 3.6%）",
+ "gate_ok": true,
+ "gate_enforced": true,
+ "input": "/run/media/unknown_user/My Passport/polar-plus-v2/data/gcc_5ae120490c23.nc",
+ "input_how": "--gcc 指定",
+ "input_bytes": null,
+ "version_source": "git HEAD（工作区有未提交改动）",
+ "change_vs_live": {
+  "live": true,
+  "n": 305607,
+  "p50_code": 28.0,
+  "p95_code": 128.0,
+  "changed_frac_gt8": 0.791179521411486
+ },
+ "elapsed_s": 148.8
+}

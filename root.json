@@ -1,0 +1,79 @@
+{
+ "baseUrl": "https://unknown70022024.github.io/polar-plus-v2/",
+ "timestamp": "20261206_110000",
+ "version": "1685671b4fda",
+ "operator": "994bf41319a3",
+ "levels": [
+  {
+   "name": "L0",
+   "px": 256,
+   "bytes": 318948,
+   "sha256": "d2f756e2029e435c",
+   "tau": "L0/tau/{face}.webp",
+   "flags": "L0/flags/{face}.webp"
+  },
+  {
+   "name": "L1",
+   "px": 1024,
+   "bytes": 4346192,
+   "sha256": "30b63ffab85cf90a",
+   "tau": "L1/tau/{face}.webp",
+   "flags": "L1/flags/{face}.webp"
+  },
+  {
+   "name": "L2",
+   "px": 2048,
+   "bytes": 15239542,
+   "sha256": "3afdc1a0317a4975",
+   "tau": "L2/tau/{face}.webp",
+   "flags": "L2/flags/{face}.webp"
+  }
+ ],
+ "default_level": "L1",
+ "faces": [
+  "px",
+  "nx",
+  "py",
+  "ny",
+  "pz",
+  "nz"
+ ],
+ "aux": {
+  "px": 512,
+  "bytes": 1979212,
+  "cth": "aux/cth/{face}.webp",
+  "cbh": "aux/cbh/{face}.webp",
+  "albedo": "aux/albedo/{face}.webp",
+  "albedo_scale": "a_surf = code/255",
+  "albedo_source": "constant",
+  "albedo_value": 0.12
+ },
+ "encoding": {
+  "tau": "v/255 = log(tau/0.05)/log(150.0/0.05)",
+  "tau_range": [
+   0.05,
+   150.0
+  ],
+  "height_range": [
+   0.0,
+   20.0
+  ],
+  "flags": {
+   "ice": 1,
+   "tau_sat": 2,
+   "no_retrieval": 4
+  },
+  "container": "webp lossless, uint8"
+ },
+ "grid": {
+  "source": "GCC 3 km",
+  "lat0": 89.98611450195312,
+  "lat1": -89.98611450195312,
+  "lon0": -179.98611450195312,
+  "lon1": 179.98611450195312
+ },
+ "source_file": "gcc_5ae120490c23.nc",
+ "source_bytes": null,
+ "field_time": "20261206_110000",
+ "bytes_total": 21883894
+}

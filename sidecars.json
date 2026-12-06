@@ -1,0 +1,16 @@
+{
+ "at": "20261206_135926",
+ "files": {
+  "aurora.json": {
+   "ok": true,
+   "source": "noaa-ovation-local",
+   "bytes": 2475,
+   "age_hours": -0.9191256402777778
+  },
+  "storms.json": {
+   "ok": true,
+   "source": "https://unknown70022024.github.io/polar_plus/storms.json",
+   "bytes": 64898
+  }
+ }
+}
