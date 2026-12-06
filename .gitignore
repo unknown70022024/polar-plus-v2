@@ -8,3 +8,4 @@ __pycache__/
 out/
 out_test*
 out_night*
+out_field/

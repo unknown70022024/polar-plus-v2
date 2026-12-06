@@ -1,0 +1,124 @@
+name: polar-v2 cloud field
+
+# Triggered from outside by an hourly clock.  GitHub's own `schedule:` was
+# removed deliberately in v1: measured over 13 days it fired 2-6 times a day
+# out of the 12 requested, median gap 4.57 h against a 2 h design interval.
+# An external POST starts a run in ~1.4 s.
+#
+# Manual run with no input: the pipeline walks back from "now" for the newest
+# granule that is complete and above the publish floor.  Manual run with an
+# hour: that exact granule, no walk.
+on:
+  workflow_dispatch:
+    inputs:
+      gcc_hour:
+        description: "nominal GCC hour, e.g. 2026-11-22T17:00:00Z (blank = newest)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: polar-v2-field     # one publish at a time; a queued trigger waits
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PPV2_PUBLIC_BASE_URL: https://unknown70022024.github.io/polar-plus-v2
+  PPV2_GATE_ENFORCE: "1"
+
+jobs:
+  field:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Unit tests
+        # The gate and the operator are the two things that can silently make
+        # the product wrong, so they are checked before anything is published.
+        working-directory: production
+        run: python -m unittest discover -s tests -v
+
+      - name: Resolve the input
+        # The candidate walk lives in ppv2.fetch and nowhere else, so the shell
+        # cannot disagree with the pipeline about which file is newest.
+        id: pick
+        working-directory: production
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          AT="${{ github.event.inputs.gcc_hour }}"
+          if [ -n "$AT" ]; then
+            python -m ppv2.cli --plan --at "$AT" > plan.txt 2>&1 || true
+          else
+            python -m ppv2.cli --plan > plan.txt 2>&1 || true
+          fi
+          cat plan.txt
+          LINE=$(grep -m1 '^INPUT' plan.txt || true)
+          if [ -z "$LINE" ]; then
+            echo "found=" >> "$GITHUB_OUTPUT"
+            echo "没有可用输入：本次不发布"
+            exit 0
+          fi
+          URL=$(echo "$LINE" | cut -f2)
+          STAMP=$(echo "$LINE" | cut -f3)
+          echo "found=1" >> "$GITHUB_OUTPUT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
+          echo "picked $URL at $STAMP"
+
+      - name: Download the granule
+        if: steps.pick.outputs.found == '1'
+        # A full download, not range reads: the globe touches every chunk, and
+        # a local file makes the band loop a disk read instead of 100+ round
+        # trips.  ~1.4 GB, resumable.
+        run: |
+          mkdir -p data
+          curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
+               -o data/gcc.nc "${{ steps.pick.outputs.url }}"
+          ls -lh data/gcc.nc
+
+      - name: Build and publish
+        id: build
+        if: steps.pick.outputs.found == '1'
+        working-directory: production
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          python -m ppv2.cli \
+            --gcc ../data/gcc.nc \
+            --time "${{ steps.pick.outputs.stamp }}" \
+            --out ../out_field \
+            --enforce-gate \
+            --publish
+          CODE=$?
+          set -e
+          echo "exit=$CODE"
+          case "$CODE" in
+            0) echo "published" ;;
+            3) echo "nothing to do"; exit 0 ;;
+            2) echo "::warning::完整性门限不通过，本次未发布"; exit 0 ;;
+            *) exit "$CODE" ;;
+          esac
+
+      - name: Upload the field and the audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-field
+          path: |
+            out_field
+          retention-days: 7
+          if-no-files-found: ignore
