@@ -664,3 +664,42 @@ v1（`polar_plus`）的完整性校验、`root.json`、版本标记和线上更�
 | `root.json` 最后上传（客户端的提交点）| ✓ 等价且更强：GitHub Pages 是**一次 commit 原子替换**，不存在"清单已到、面还没到"的中间态 |
 | `Cache-Control: no-cache` | ⚠ **Pages 无法逐文件设响应头**。Pages 对 HTML/JSON 大致给 10 分钟缓存，所以客户端要么带缓存参数（`root.json?t=<hour>`），要么容忍最多一个发布周期的滞后。这是 v1 在 Azure 上白拿、我们在 Pages 上拿不到的东西 |
 | 多目标发布（local / blob / swa）| △ 不需要：单一 `gh-pages` 目标；本地用 `--publish-dry-run` |
+
+### 11.9 上线记录（2026-12-06）
+
+线上：**https://unknown70022024.github.io/polar-plus-v2/**
+（`gh-pages` 单提交，force push，仓库恒定 ~22 MB；Pages 源 = 该分支根目录）
+
+时钟：本机 cron，`17 */4 * * *`，`production/deploy.sh`。不用 GitHub Actions 的
+`schedule:`（v1 实测 12 次/天只触发 2–6 次，中位间隔 4.57 h），也不用 Actions 的算力
+（一次 1.3 GB 下载 + 2 分钟构建，放在已经开着的机器上更合适）。推送走 SSH deploy key。
+
+**下载是这套东西里最脆弱的一环，实测**：单流从 NASA 拿，速度在 50 KB/s – 2.0 MB/s 之间
+跳；一次 4 段并行里有三段先完成，第四段以 85 KB/s 爬，整体卡在 78%。现在改成 12 段并行 +
+每轮只补缺失字节（每段新连接），按 URL 缓存已完成的文件，拼接后用 `Content-Length`
+校验才采用——因为 HDF5 短一截仍然能打开、能解码，产出的场只是悄悄错位，这比报错危险得多。
+
+三个上线时才暴露的 bug，都修了并留了测试：
+
+1. **`baseUrl` 多了一层。** 清单写 `.../cloudfield/`，而树是发布在站点根目录的，
+   客户端拿到的 baseUrl 直接 404。层级金字塔没有唯一的 tiles 目录，根目录才是唯一锚点；
+   `publish.check_manifest` 现在也会查主机名，但查不出路径错——这是靠上线后逐条 curl 发现的。
+2. **版本标记退化成 `dev`。** `_version_from_git` 从 `ppv2/config.py` 往上两级，落在
+   `production/` 而不是仓库根，于是永远"未识别的构建"，每次运行都被判为新版本而跳过下界。
+   改成向上找到 `.git` 为止，并有回归测试。
+3. **NASA 把 `surface_type` 删了。** 2026-11-22 的 v2b 有 38 个变量含地表类型，
+   2026-12-06 的只有 37 个，没有任何 land-cover 变量。云场不依赖它，所以退化而不是失败，
+   但必须说出来：`root.json.aux.albedo_source = "constant"`、`albedo_value = 0.12`、
+   `metrics.json` 里 `albedo_degraded = true`。否则一个平坦的 0.12 平面和真实 land cover
+   在编码后完全无法区分。
+
+顺带修的一个：**不存在于文件里的变量会让门限硬失败**。原来给 `surface_type` 无条件是建了
+累加器，读不到 → `seen.all()` 为假 → `finite=False` → "无法评估，按不通过处理"，
+即 NASA 每删一个可选变量，管线就拒绝所有文件。现在只为文件里真实存在的变量建累加器。
+
+侧车（`ppv2.sidecars`）：极光跑 v1 的 `fetch_aurora.py`（**字节相同的拷贝**，
+md5 `001c1dc1a45b6d2eb71d0d8d1e5d4ed5`），失败则镜像 v1；闪电按你说的不动，镜像 v1 的
+`storms.json`。两者都不让主流程失败，`sidecars.json` 记录来源与时间。
+
+2026-12-06 10:00Z 那一版实测：云量 53.7%，τ p50 3.47，门限通过（phase 0.054%，
+τ 0.418%），南极附近 `|lat|>80` 整带无数据（全球 0.649%，flags 里已标注，门限不计）。

@@ -197,7 +197,7 @@ def live_faces(base_url: str, level: str = "L0", channel: str = "tau",
         return None
     out = []
     for name in faces:
-        url = f"{base_url.rstrip('/')}/cloudfield/{level}/{channel}/{name}.webp"
+        url = f"{base_url.rstrip('/')}/{level}/{channel}/{name}.webp"
         blob = http_get_bytes(url, timeout=30)
         if blob is None:
             return None
@@ -353,7 +353,7 @@ def live_root(base_url: str, timeout: int = ROOT_TIMEOUT) -> dict | None:
     """The published root.json, or None.  Never raises."""
     if not base_url:
         return None
-    url = f"{base_url.rstrip('/')}/cloudfield/root.json"
+    url = f"{base_url.rstrip('/')}/root.json"
     root = http_get_json(url, timeout=timeout)
     if root is None:
         logger.info("没有读到线上的 root.json（%s）", url)

@@ -89,12 +89,10 @@ jobs:
                -o data/gcc.nc "${{ steps.pick.outputs.url }}"
           ls -lh data/gcc.nc
 
-      - name: Build and publish
+      - name: Build
         id: build
         if: steps.pick.outputs.found == '1'
         working-directory: production
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
           python -m ppv2.cli \
@@ -102,18 +100,34 @@ jobs:
             --gcc-url "${{ steps.pick.outputs.url }}" \
             --time "${{ steps.pick.outputs.stamp }}" \
             --out ../out_field \
-            --enforce-gate \
-            --publish
+            --enforce-gate
           CODE=$?
           set -e
-          echo "exit=$CODE"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
           case "$CODE" in
-            0) echo "published" ;;
+            0) echo "built" ;;
             3) echo "nothing to do"; exit 0 ;;
-            4) echo "::warning::源文件在读取期间被 NASA 改写，本次不发布，下一小时重取"; exit 0 ;;
             2) echo "::warning::完整性门限不通过，本次未发布"; exit 0 ;;
+            4) echo "::warning::源文件在读取期间被 NASA 改写，本次不发布，下一轮重取"; exit 0 ;;
             *) exit "$CODE" ;;
           esac
+
+      - name: Attach lightning and aurora
+        # v1 stays the authority for storms.json; aurora is fetched from NOAA
+        # and falls back to v1's copy.  A sidecar failure never stops the
+        # publication.
+        if: steps.build.outputs.code == '0'
+        working-directory: production
+        run: python -m ppv2.sidecars --out ../out_field || true
+
+      - name: Publish
+        if: steps.build.outputs.code == '0'
+        working-directory: production
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m ppv2.publish --dir ../out_field \
+            --message "cloud field ${{ steps.pick.outputs.stamp }}"
 
       - name: Upload the field and the audit
         if: always()

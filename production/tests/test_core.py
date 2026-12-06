@@ -94,17 +94,29 @@ class TestVersionMarker(unittest.TestCase):
             config.pipeline_version.cache_clear()
 
     def test_unknown_build_is_dev_and_bootstraps_every_time(self):
+        """Nothing identifies the build -> 'dev', which bootstraps every run."""
         config.pipeline_version.cache_clear()
         saved = {k: os.environ.pop(k, None) for k in
                  (config.VERSION_ENV, config.VERSION_FILE_ENV, config.CI_SHA_ENV)}
+        real = config._repo_root
+        config._repo_root = lambda: None          # pretend we are in a container
         try:
             v, _ = config.pipeline_version()
             self.assertEqual(v, config.DEV_VERSION)
         finally:
+            config._repo_root = real
             for k, val in saved.items():
                 if val is not None:
                     os.environ[k] = val
             config.pipeline_version.cache_clear()
+
+    def test_the_repo_is_found_from_inside_the_package(self):
+        """The version marker degraded to 'dev' for a release because the walk
+        up from production/ppv2/config.py stopped one directory too early."""
+        root = config._repo_root()
+        self.assertIsNotNone(root)
+        self.assertTrue((root / ".git").exists())
+        self.assertTrue((root / "l1_field.py").exists())
 
     def test_operator_fingerprint_changes_with_constants(self):
         base = config.operator_fingerprint()

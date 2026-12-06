@@ -34,7 +34,7 @@ from ppv2 import cube, operator, pack
 from ppv2.config import (DEFAULT_LEVEL, FACES, HEIGHT_DIVISOR, HEIGHT_HI,
                          HEIGHT_LO, LEVELS, ROOT_BASE_KEY, ROOT_LEVELS_KEY,
                          ROOT_OPERATOR_KEY, ROOT_TS_KEY, ROOT_VERSION_KEY,
-                         TILES_SUBPATH, pipeline_version)
+                         pipeline_version)
 from ppv2.mosaic import CodePlane, CodePlanes
 
 logger = logging.getLogger(__name__)
@@ -114,6 +114,10 @@ def build_aux(planes: CodePlanes, out: Path) -> dict:
         for p in write_faces(plane, n, f"aux/{name}/{{face}}.webp", out):
             entry["bytes"] += p.stat().st_size
     entry["albedo_scale"] = "a_surf = code/255"
+    info = planes.source_info or {}
+    entry["albedo_source"] = info.get("albedo", "unknown")
+    if "albedo_value" in info:
+        entry["albedo_value"] = info["albedo_value"]
     return entry
 
 
@@ -132,7 +136,7 @@ def build(planes: CodePlanes, out: str | Path, base_url: str,
 
     total = sum(lv["bytes"] for lv in entries) + aux["bytes"]
     root = {
-        ROOT_BASE_KEY: f"{base_url.rstrip('/')}/{TILES_SUBPATH}/",
+        ROOT_BASE_KEY: f"{base_url.rstrip('/')}/",
         ROOT_TS_KEY: stamp,
         ROOT_VERSION_KEY: version,
         ROOT_OPERATOR_KEY: operator.operator_fingerprint(),

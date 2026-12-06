@@ -231,9 +231,48 @@ def _redact(url: str) -> str:
     return url
 
 
+def main(argv=None) -> int:
+    """`python -m ppv2.publish --dir out_field` -- publish a tree already built.
+
+    Exists because the tree is not finished when the field is: storms.json and
+    aurora.json are attached afterwards (see `ppv2.sidecars`), and a publish
+    path that could only run inside the build would have to publish first and
+    amend later.
+    """
+    import argparse
+
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s [%(levelname)s] %(message)s")
+    p = argparse.ArgumentParser(description="publish a built field tree")
+    p.add_argument("--dir", required=True, help="the built tree (has root.json)")
+    p.add_argument("--remote", default="", help="git remote (default: derived)")
+    p.add_argument("--branch", default=BRANCH)
+    p.add_argument("--message", default="")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--allow-placeholder", action="store_true")
+    a = p.parse_args(argv)
+
+    try:
+        res = publish(a.dir, remote=(a.remote or None), branch=a.branch,
+                      message=(a.message or None), dry_run=a.dry_run,
+                      allow_placeholder=a.allow_placeholder)
+    except PublishError as exc:
+        print(f"发布失败：{exc}")
+        return 1
+    print(f"{'已推送' if res['pushed'] else '未推送'} {res['sha'][:12]} "
+          f"{res['files']} 个文件 {res['bytes'] / 1e6:.2f} MB "
+          f"-> {res.get('remote') or res.get('note') or '本地'}")
+    return 0
+
+
 def _stamp(root_json: Path) -> str:
     try:
         return str(json.loads(root_json.read_text(encoding="utf-8")).get(
             "timestamp", "unknown"))
     except Exception:                                   # noqa: BLE001 - defensive
         return "unknown"
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

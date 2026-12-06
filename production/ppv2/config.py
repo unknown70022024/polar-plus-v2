@@ -153,7 +153,13 @@ CHANGE_TAU_P95 = float(os.environ.get("PPV2_CHANGE_TAU_P95", "0.5"))
 # Where the product is published
 # ---------------------------------------------------------------------------
 PUBLIC_BASE_URL_ENV = "PPV2_PUBLIC_BASE_URL"
-TILES_SUBPATH = "cloudfield"
+# The published tree *is* the site root: root.json sits next to L0/L1/L2 and,
+# like v1's site, next to storms.json and aurora.json.  So baseUrl is the site
+# root itself and every path in the manifest is relative to it.  v1 put
+# root.json at the site root and pointed baseUrl at tiles/; with a level
+# pyramid there is no single tile directory, so the root is the only stable
+# anchor.  Getting this off by one segment published a manifest whose baseUrl
+# 404'd -- which is why `publish.check_manifest` also looks at the host.
 LOCAL_BASE_URL_FALLBACK = "http://localhost:8080"
 
 
@@ -231,10 +237,25 @@ def is_commit_version(value: str | None) -> bool:
     return bool(value) and _HEX_RE.match(str(value).lower()) is not None
 
 
+def _repo_root() -> Path | None:
+    """Nearest ancestor that is a git checkout, or None.
+
+    Walking up rather than assuming a depth: the package sits at
+    `<repo>/production/ppv2/`, and the version marker silently degraded to
+    "dev" -- which makes every run a bootstrap -- for exactly one release
+    because this used to be `parent.parent` and landed on `production/`.
+    """
+    here = Path(__file__).resolve()
+    for parent in list(here.parents)[:6]:
+        if (parent / ".git").exists():
+            return parent
+    return None
+
+
 def _version_from_git() -> tuple[str | None, bool]:
     """(HEAD, dirty) for a source checkout, or (None, False) in a container."""
-    repo_root = Path(__file__).resolve().parent.parent
-    if not (repo_root / ".git").exists():
+    repo_root = _repo_root()
+    if repo_root is None:
         return None, False
     try:
         head = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "HEAD"],

@@ -237,7 +237,7 @@ class TestBuild(unittest.TestCase):
                                timestamp=datetime(2026, 11, 22, 17, tzinfo=UTC),
                                levels=("L0",))
             self.assertEqual(root["timestamp"], "20261122_170000")
-            self.assertEqual(root["baseUrl"], "https://example.org/x/cloudfield/")
+            self.assertEqual(root["baseUrl"], "https://example.org/x/")
             self.assertEqual(root["faces"], list(config.FACES))
             self.assertEqual(len(root["operator"]), 12)
             self.assertIn("tau_range", root["encoding"])

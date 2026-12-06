@@ -22,10 +22,44 @@ root.json  metrics.json
 ```
 
 - [PRODUCTION-PLAN.md](PRODUCTION-PLAN.md) — 开发报告、被否决的方案和理由。
-- `tests/` — 65 个单元测试：`python -m unittest discover -s tests`。
+- `tests/` — 66 个单元测试：`python -m unittest discover -s tests`。
 - `tools/render_qc.py` — 把发布结果画成图（同样的算子，日月两种光）。
   本次全球场的效果：![全球场，日/月两种光](../docs/v8_global_field_sun_moon.png)
 - `tools/gate_survey.py` — M0 仪器：在真实文件上测门限。
+
+## 部署（已经上线）
+
+线上地址 **https://unknown70022024.github.io/polar-plus-v2/**
+
+```
+root.json         客户端唯一要轮询的清单（baseUrl / timestamp / version / operator / levels）
+L0 L1 L2          tau + flags 六面
+aux               cth / cbh / albedo 512²
+storms.json       闪电（镜像 v1，v1 仍是权威）
+aurora.json       极光（NOAA OVATION 本地抓取，失败时镜像 v1）
+index.html        站点根默认文档
+sidecars.json     侧车的来源与时间
+metrics.json      本次构建的自审计
+```
+
+**每 4 小时**由本机 cron 跑一次，用 SSH 推到 `gh-pages`（单提交、force push，仓库恒定 ~22 MB）：
+
+```
+17 */4 * * *  /home/unknown_user/polar-v2-deploy.sh
+```
+
+`deploy.sh` 做六件事：解析最新健康文件 → 12 段并行下载（可续传，按 URL 缓存）→
+构建（门限强制）→ 挂侧车 → `python -m ppv2.publish`（SSH 推送）→ 清理。
+日志在 `logs/deploy_<UTC>.log`，cron 的 stderr 在 `logs/cron.log`。
+
+手动跑一次：
+
+```bash
+cd production && ./deploy.sh          # 完整一轮
+python -m ppv2.publish --dir ../out_field   # 只重推已有的树
+```
+
+退出码语义：0 已发布或无事可做，2 门限拒绝，3 无输入，4 源文件读取期间被改写，1 出错。
 
 ## 模块
 

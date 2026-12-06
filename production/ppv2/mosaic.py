@@ -75,6 +75,9 @@ class CodePlanes:
     health: dict = dc_field(default_factory=dict)
     source: str = ""
     time: object = None
+    # How each channel was produced when it is not obvious from the file:
+    # currently only `albedo` ("gcc surface_type" vs "constant").
+    source_info: dict = dc_field(default_factory=dict)
 
     def metrics(self) -> dict:
         """The self-audit, measured on the codes that are actually shipped."""
@@ -104,6 +107,15 @@ class CodePlanes:
             out["tau_p50"] = out["tau_p95"] = out["tau_p99"] = 0.0
         for name, hh in (h or {}).items():
             out[f"health_{name}_pct"] = round(float(hh.unfillable_pct), 3)
+            # The global figure is where a polar gap is visible: it is real
+            # data loss, just not loss the gate counts (nothing can repair it).
+            out[f"health_{name}_global_pct"] = round(float(hh.global_pct), 3)
+        info = self.source_info or {}
+        if info.get("albedo") == "constant":
+            # Say it in the audit too: a flat albedo plane is not an error but
+            # it is a degraded channel, and nobody would notice otherwise.
+            out["albedo_degraded"] = True
+            out["albedo_value"] = info.get("albedo_value")
         return out
 
 
@@ -209,15 +221,42 @@ def band_codes(fields: dict, cfg: dict | None = None) -> dict:
 # ---------------------------------------------------------------------------
 # Surface albedo: the one whole-plane pass
 # ---------------------------------------------------------------------------
+# The albedo used when the granule does not carry a land-cover class.  This is
+# `l1_field.SURFACE_ALBEDO`'s own fallback and roughly the open-ocean value;
+# land is brighter (0.12 - 0.28), so thin cloud over land is under-lit.
+ALBEDO_FALLBACK = 0.12
+
+
 def albedo_plane(h, lat: np.ndarray, lon: np.ndarray,
-                 divisor: int = AUX_DIVISOR, log=logger.info) -> np.ndarray:
+                 divisor: int = AUX_DIVISOR, log=logger.info,
+                 source: dict | None = None) -> np.ndarray:
     """Whole-globe surface albedo as a uint8 code plane at 1/divisor resolution.
 
     `l1_field.surface_albedo` is called once, on the full 3 km class plane,
     because it is a whole-map operation (see the module docstring).  Its 3.1 GB
     peak is paid here, before the code planes are allocated.
+
+    **`surface_type` is optional, and NASA stopped shipping it.**  Measured:
+    the 2026-11-22 v2b granule has 38 variables including `surface_type`; the
+    2026-12-06 one has 37 and no land-cover variable at all.  The cloud field
+    does not depend on it, so its absence degrades one channel instead of
+    failing the run -- but it has to be *said*, in `root.json` and in
+    `metrics.json`, because a flat 0.12 plane and a real land-cover map are
+    indistinguishable once encoded.
     """
     from l1_field import surface_albedo
+
+    if "surface_type" not in h:
+        log(f"  本文件没有 surface_type（NASA v2b 已移除），"
+            f"地表反照率退化为常数 {ALBEDO_FALLBACK}")
+        if source is not None:
+            source["albedo"] = "constant"
+            source["albedo_value"] = ALBEDO_FALLBACK
+        hny, hnx = lat.size // divisor, lon.size // divisor
+        codes = np.full((hny, hnx), round(ALBEDO_FALLBACK * 255), np.uint8)
+        return codes
+    if source is not None:
+        source["albedo"] = "gcc surface_type"
 
     st = read_plane(h, "surface_type", lat.size, lon.size)
     log(f"  表面类型已读 {st.shape}，计算反照率（整幅，峰值约 3 GB）")
@@ -242,12 +281,13 @@ def codes_global(path_or_url: str, band_rows: int = BAND_ROWS,
     if band_rows % divisor:
         raise ValueError(f"band_rows {band_rows} 必须是 divisor {divisor} 的整数倍")
 
+    source_info = {"albedo": "unknown"}
     with open_source(path_or_url) as (h, lat, lon):
         ny, nx = lat.size, lon.size
         n_bands = (ny + band_rows - 1) // band_rows
         log(f"  GCC {ny}x{nx}，{n_bands} 带读取：{path_or_url}")
 
-        alb = albedo_plane(h, lat, lon, divisor, log=log)
+        alb = albedo_plane(h, lat, lon, divisor, log=log, source=source_info)
 
         tau = np.zeros((ny, nx), np.uint8)
         flags = np.zeros((ny, nx), np.uint8)
@@ -255,9 +295,16 @@ def codes_global(path_or_url: str, band_rows: int = BAND_ROWS,
         cth = np.zeros((hny, hnx), np.float32)
         cbh = np.zeros((hny, hnx), np.float32)
 
+        # Only variables the file actually carries.  Creating an accumulator
+        # for an absent one makes it unreadable by construction -- `seen.all()`
+        # is False -- and the gate then rejects every granule from a NASA
+        # release that dropped a variable, which is what 2026-12-06 did to
+        # `surface_type`.  A missing optional variable is a degraded channel,
+        # not a failed read.
         hs = {name: health_mod.variable_health(lat, name)
               for name in ("phase", "tau", "cloud_top_height",
-                           "cloud_bottom_height", "surface_type")}
+                           "cloud_bottom_height", "surface_type")
+              if name in ("phase", "tau") or name in h}
 
         for i, (y0, y1) in enumerate(bands(ny, band_rows)):
             f = read_band(h, VARIABLES, y0, y1, nx, log=log)
@@ -283,6 +330,7 @@ def codes_global(path_or_url: str, band_rows: int = BAND_ROWS,
         albedo=CodePlane(alb, hlat, hlon),
         health={k: v.finalize() for k, v in hs.items()},
         source=str(path_or_url),
+        source_info=source_info,
     )
 
 
